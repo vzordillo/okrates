@@ -29,7 +29,7 @@ use rand_chacha::rand_core::{Rng, SeedableRng};
 
 use crate::bcc::{BccLattice, DISPLACEMENTS, LatticeError, SECOND_DISPLACEMENTS};
 use crate::fecr::{Energetics, FeCrError, Species};
-use crate::fecr_martinez::Martinez2012;
+use crate::fecr_martinez::{BarrierFloorPolicy, Martinez2012};
 use crate::vacancy::BOLTZMANN_EV_PER_K;
 
 /// The six ⟨110⟩ dumbbell axes (first non-zero component +1), in half-lattice units.
@@ -1134,6 +1134,8 @@ pub struct FeCrRis {
     half_sites: usize,
     plane_stride: usize,
     dumbbell_prefactor: f64,
+    floor_policy: BarrierFloorPolicy,
+    floor_evaluations: std::sync::Arc<AtomicU64>,
 }
 
 impl FeCrRis {
@@ -1221,6 +1223,8 @@ impl FeCrRis {
             half_sites,
             plane_stride,
             dumbbell_prefactor,
+            floor_policy: BarrierFloorPolicy::SymmetricFloor,
+            floor_evaluations: std::sync::Arc::default(),
         })
     }
 
@@ -1252,6 +1256,8 @@ impl FeCrRis {
             half_sites,
             plane_stride,
             dumbbell_prefactor,
+            floor_policy: BarrierFloorPolicy::SymmetricFloor,
+            floor_evaluations: std::sync::Arc::default(),
         })
     }
 
@@ -1314,6 +1320,39 @@ impl FeCrRis {
 
     pub fn lattice(&self) -> &BccLattice {
         &self.lattice
+    }
+
+    /// Selects the policy applied when a jump's raw saddle barrier falls below `max(0, dE)`.
+    pub fn with_barrier_floor_policy(mut self, policy: BarrierFloorPolicy) -> Self {
+        self.model_uid = next_model_uid();
+        self.floor_policy = policy;
+        self.energetics = Martinez2012::with_policy(
+            self.params.temperature_k,
+            crate::fecr_martinez::params::NU_FE,
+            crate::fecr_martinez::params::NU_CR,
+            policy,
+        )
+        .expect("validated temperature and attempt frequencies");
+        self.floor_evaluations = std::sync::Arc::default();
+        self
+    }
+
+    /// Returns the active [`BarrierFloorPolicy`] used by [`Self::barrier`] and [`Self::rate`].
+    pub fn barrier_floor_policy(&self) -> BarrierFloorPolicy {
+        self.floor_policy
+    }
+
+    /// Count of candidate [`Self::rate`] evaluations where `raw < max(0, dE)` (shared across clones).
+    ///
+    /// Counts catalog/rate evaluations across candidate jumps rather than executed transitions
+    /// (see [`FeCrRisState::floored_dumbbell_jumps`] and [`FeCrRisState::floored_vacancy_jumps`]).
+    pub fn barrier_floor_evaluations(&self) -> u64 {
+        self.floor_evaluations.load(Ordering::Relaxed)
+    }
+
+    /// Resets [`Self::barrier_floor_evaluations`] to zero (shared across clones).
+    pub fn reset_barrier_floor_evaluations(&self) {
+        self.floor_evaluations.store(0, Ordering::Relaxed);
     }
 
     /// Adds `shift` (eV) to all four dumbbell saddle interactions.
@@ -2194,11 +2233,23 @@ impl FeCrRis {
             .map_or(f64::NAN, |mv| self.raw_and_change(s, rec, jump, &mv).1)
     }
 
-    /// The barrier `max(raw, max(0, ΔE))` in eV; NaN if there is no such jump.
+    /// The effective barrier under [`Self::barrier_floor_policy`] in eV (`NaN` if no such jump or rejected by `Strict`).
     pub fn barrier(&self, s: &FeCrRisState, rec: usize, jump: usize) -> f64 {
         self.jump_move(s, rec, jump).map_or(f64::NAN, |mv| {
             let (raw, de) = self.raw_and_change(s, rec, jump, &mv);
-            raw.max(de.max(0.0))
+            if !raw.is_finite() || !de.is_finite() {
+                return f64::NAN;
+            }
+            let floor = de.max(0.0);
+            if raw < floor {
+                match self.floor_policy {
+                    BarrierFloorPolicy::SymmetricFloor => floor,
+                    BarrierFloorPolicy::Unfloored => raw,
+                    BarrierFloorPolicy::Strict => f64::NAN,
+                }
+            } else {
+                raw
+            }
         })
     }
 
@@ -2212,8 +2263,14 @@ impl FeCrRis {
             return 0.0;
         };
         let (raw, de) = self.raw_and_change(s, rec, jump, &mv);
+        if !raw.is_finite() || !de.is_finite() {
+            return f64::NAN;
+        }
         let floor = de.max(0.0);
         let floored = raw < floor;
+        if floored {
+            self.floor_evaluations.fetch_add(1, Ordering::Relaxed);
+        }
         let mut fc = s.floor_cache.get();
         if fc.model_uid != self.model_uid || fc.version != s.version || fc.rec != rec {
             fc = RecordFloorCache {
@@ -2233,7 +2290,15 @@ impl FeCrRis {
         }
         s.floor_cache.set(fc);
 
-        let barrier = raw.max(floor);
+        let barrier = if floored {
+            match self.floor_policy {
+                BarrierFloorPolicy::SymmetricFloor => floor,
+                BarrierFloorPolicy::Unfloored => raw,
+                BarrierFloorPolicy::Strict => return f64::NAN,
+            }
+        } else {
+            raw
+        };
         let boltzmann = if self.kt == 0.0 {
             f64::from(u8::from(barrier <= 0.0))
         } else {
@@ -3107,6 +3172,9 @@ impl Checkpointable for FeCrRis {
         }
         for v in d.saddle.iter().flatten() {
             put_f64(out, *v);
+        }
+        if self.floor_policy != BarrierFloorPolicy::SymmetricFloor {
+            out.push(self.floor_policy.to_byte());
         }
     }
 

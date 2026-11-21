@@ -333,15 +333,41 @@ impl Martinez2012 {
         self.saddle
     }
 
-    /// Count of [`Energetics::barrier`] evaluations where `raw < max(0, dE)` (shared across clones).
-    pub fn floor_activations(&self) -> u64 {
+    /// Count of candidate [`Energetics::barrier`] evaluations across all neighbor directions
+    /// where `raw < max(0, dE)` (shared across clones; does not equal executed transitions).
+    pub fn barrier_floor_evaluations(&self) -> u64 {
         self.floor_activations
             .load(std::sync::atomic::Ordering::Relaxed)
     }
 
-    pub fn reset_floor_activations(&self) {
+    /// Resets [`Self::barrier_floor_evaluations`] (shared across clones).
+    pub fn reset_barrier_floor_evaluations(&self) {
         self.floor_activations
             .store(0, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Alias for [`Self::barrier_floor_evaluations`] (counts candidate evaluations, not executed jumps).
+    pub fn floor_activations(&self) -> u64 {
+        self.barrier_floor_evaluations()
+    }
+
+    /// Alias for [`Self::reset_barrier_floor_evaluations`].
+    pub fn reset_floor_activations(&self) {
+        self.reset_barrier_floor_evaluations();
+    }
+
+    /// Returns `true` when the unfloored saddle barrier `E_saddle - E_initial` falls below `max(0, dE)`
+    /// without incrementing [`Self::barrier_floor_evaluations`].
+    pub fn is_raw_barrier_floored(
+        &self,
+        lattice: &BccLattice,
+        occupancy: &[Species],
+        vacancy_site: usize,
+        atom_site: usize,
+    ) -> bool {
+        let raw = self.barrier_raw(lattice, occupancy, vacancy_site, atom_site);
+        let de = self.exchange_delta(lattice, occupancy, vacancy_site, atom_site);
+        raw.is_finite() && de.is_finite() && raw < de.max(0.0)
     }
 
     /// Unfloored `E_saddle - E_initial` in eV (`NaN` if sites violate single-vacancy invariants).
