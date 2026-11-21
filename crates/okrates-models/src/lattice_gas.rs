@@ -845,6 +845,28 @@ impl LatticeGas {
     }
 
     #[inline]
+    fn eval_local_delta_e_single(
+        &self,
+        ener: &NormalizedEnergetics,
+        state: &LatticeGasState,
+        site: usize,
+        from: Option<usize>,
+        to: Option<usize>,
+        scale: f64,
+    ) -> f64 {
+        let st = self.lattice.site_type(site).unwrap_or(0);
+        let mut delta = scale * ener.site_energy(st, to) - scale * ener.site_energy(st, from);
+        if self.has_pair_interactions {
+            for hop in self.lattice.hops(site) {
+                let nb_occ = state.occupants[hop.target];
+                delta +=
+                    scale * ener.pair_energy(to, nb_occ) - scale * ener.pair_energy(from, nb_occ);
+            }
+        }
+        delta
+    }
+
+    #[inline]
     fn local_delta_e_single(
         &self,
         ener: &NormalizedEnergetics,
@@ -853,13 +875,55 @@ impl LatticeGas {
         from: Option<usize>,
         to: Option<usize>,
     ) -> f64 {
-        let st = self.lattice.site_type(site).unwrap_or(0);
-        let mut delta = ener.site_energy(st, to) - ener.site_energy(st, from);
+        const SAFE_SCALE: f64 = 1.0 / 65536.0;
+        const INV_SAFE_SCALE: f64 = 65536.0;
+        let delta = self.eval_local_delta_e_single(ener, state, site, from, to, 1.0);
+        if delta.is_finite() {
+            delta
+        } else {
+            self.eval_local_delta_e_single(ener, state, site, from, to, SAFE_SCALE) * INV_SAFE_SCALE
+        }
+    }
+
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    fn eval_local_delta_e_pair(
+        &self,
+        ener: &NormalizedEnergetics,
+        state: &LatticeGasState,
+        site: usize,
+        target: usize,
+        from: (Option<usize>, Option<usize>),
+        to: (Option<usize>, Option<usize>),
+        scale: f64,
+    ) -> f64 {
+        let t_site = self.lattice.site_type(site).unwrap_or(0);
+        let t_target = self.lattice.site_type(target).unwrap_or(0);
+        let e_to0 = scale * ener.site_energy(t_site, to.0);
+        let e_from0 = scale * ener.site_energy(t_site, from.0);
+        let e_to1 = scale * ener.site_energy(t_target, to.1);
+        let e_from1 = scale * ener.site_energy(t_target, from.1);
+        let mut delta = (e_to0 - e_from0) + (e_to1 - e_from1);
         if self.has_pair_interactions {
+            let mut direct_bonds = 0_usize;
             for hop in self.lattice.hops(site) {
-                let nb_occ = state.occupants[hop.target];
-                delta += ener.pair_energy(to, nb_occ) - ener.pair_energy(from, nb_occ);
+                if hop.target == target {
+                    direct_bonds += 1;
+                } else {
+                    let nb_occ = state.occupants[hop.target];
+                    delta += scale * ener.pair_energy(to.0, nb_occ)
+                        - scale * ener.pair_energy(from.0, nb_occ);
+                }
             }
+            for hop in self.lattice.hops(target) {
+                if hop.target != site {
+                    let nb_occ = state.occupants[hop.target];
+                    delta += scale * ener.pair_energy(to.1, nb_occ)
+                        - scale * ener.pair_energy(from.1, nb_occ);
+                }
+            }
+            delta += (direct_bonds as f64)
+                * (scale * ener.pair_energy(to.0, to.1) - scale * ener.pair_energy(from.0, from.1));
         }
         delta
     }
@@ -874,39 +938,15 @@ impl LatticeGas {
         from: (Option<usize>, Option<usize>),
         to: (Option<usize>, Option<usize>),
     ) -> f64 {
-        let t_site = self.lattice.site_type(site).unwrap_or(0);
-        let t_target = self.lattice.site_type(target).unwrap_or(0);
-        let e_to0 = ener.site_energy(t_site, to.0);
-        let e_from0 = ener.site_energy(t_site, from.0);
-        let e_to1 = ener.site_energy(t_target, to.1);
-        let e_from1 = ener.site_energy(t_target, from.1);
-        let direct_site = (e_to0 - e_from0) + (e_to1 - e_from1);
-        let mut delta = if direct_site.is_finite() {
-            direct_site
+        const SAFE_SCALE: f64 = 1.0 / 65536.0;
+        const INV_SAFE_SCALE: f64 = 65536.0;
+        let delta = self.eval_local_delta_e_pair(ener, state, site, target, from, to, 1.0);
+        if delta.is_finite() {
+            delta
         } else {
-            let scaled = (0.25 * e_to0 - 0.25 * e_from0) + (0.25 * e_to1 - 0.25 * e_from1);
-            4.0 * scaled
-        };
-        if self.has_pair_interactions {
-            let mut direct_bonds = 0_usize;
-            for hop in self.lattice.hops(site) {
-                if hop.target == target {
-                    direct_bonds += 1;
-                } else {
-                    let nb_occ = state.occupants[hop.target];
-                    delta += ener.pair_energy(to.0, nb_occ) - ener.pair_energy(from.0, nb_occ);
-                }
-            }
-            for hop in self.lattice.hops(target) {
-                if hop.target != site {
-                    let nb_occ = state.occupants[hop.target];
-                    delta += ener.pair_energy(to.1, nb_occ) - ener.pair_energy(from.1, nb_occ);
-                }
-            }
-            delta += (direct_bonds as f64)
-                * (ener.pair_energy(to.0, to.1) - ener.pair_energy(from.0, from.1));
+            self.eval_local_delta_e_pair(ener, state, site, target, from, to, SAFE_SCALE)
+                * INV_SAFE_SCALE
         }
-        delta
     }
 
     #[inline]
@@ -1034,50 +1074,68 @@ impl LatticeGas {
                 }
             }
         }
-        let mut ads_sum = vec![0.0_f64; self.species_count];
-        let mut des_sum = vec![0.0_f64; self.species_count];
+        let mut ads_logs = vec![Vec::new(); self.species_count];
+        let mut des_logs = vec![Vec::new(); self.species_count];
         for r in &self.single_rules {
             if r.site_type.is_some_and(|st| st != site_type) {
                 continue;
             }
             match (r.from, r.to) {
                 (None, Some(s)) => {
-                    let eff = match &self.energetics {
-                        None => r.base_rate_hz,
-                        Some(ener) => {
-                            let de = ener.site_energy(site_type, Some(s));
-                            ener.modulate_rate(r.base_rate_hz, de)
+                    if r.base_rate_hz > 0.0 {
+                        let lr = match &self.energetics {
+                            None => r.base_rate_hz.ln(),
+                            Some(ener) => {
+                                let de = ener.site_energy(site_type, Some(s));
+                                r.base_rate_hz.ln() - de / ener.two_kbt_ev
+                            }
+                        };
+                        if !lr.is_finite() {
+                            return None;
                         }
-                    };
-                    ads_sum[s] += eff;
+                        ads_logs[s].push(lr);
+                    }
                 }
                 (Some(s), None) => {
-                    let eff = match &self.energetics {
-                        None => r.base_rate_hz,
-                        Some(ener) => {
-                            let de = -ener.site_energy(site_type, Some(s));
-                            ener.modulate_rate(r.base_rate_hz, de)
+                    if r.base_rate_hz > 0.0 {
+                        let lr = match &self.energetics {
+                            None => r.base_rate_hz.ln(),
+                            Some(ener) => {
+                                let de = -ener.site_energy(site_type, Some(s));
+                                r.base_rate_hz.ln() - de / ener.two_kbt_ev
+                            }
+                        };
+                        if !lr.is_finite() {
+                            return None;
                         }
-                    };
-                    des_sum[s] += eff;
+                        des_logs[s].push(lr);
+                    }
                 }
                 _ => return None,
             }
         }
 
+        let log_sum_exp_parts = |logs: &[f64]| -> Option<(f64, f64)> {
+            if logs.is_empty() {
+                return None;
+            }
+            let max_l = logs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            if !max_l.is_finite() {
+                return None;
+            }
+            let sum: f64 = logs.iter().map(|&l| (l - max_l).exp()).sum();
+            let ln_sum = sum.ln();
+            ln_sum.is_finite().then_some((max_l, ln_sum))
+        };
+
         // Normalize Boltzmann/Langmuir weights in log space including vacancy log-weight = 0.0
-        // so large K = ads / des ratios do not overflow while preserving genuinely missing desorption.
+        // so large rates or sums do not overflow and common large scales cancel before adding ln sums.
         let mut log_weights = vec![None; self.species_count];
         let mut max_log = 0.0_f64;
         for s in 0..self.species_count {
-            if !ads_sum[s].is_finite() || !des_sum[s].is_finite() {
-                return None;
-            }
-            if ads_sum[s] > 0.0 {
-                if des_sum[s] <= 0.0 {
-                    return None;
-                }
-                let lw = ads_sum[s].ln() - des_sum[s].ln();
+            if let Some((max_a, ln_a)) = log_sum_exp_parts(&ads_logs[s]) {
+                let (max_d, ln_d) = log_sum_exp_parts(&des_logs[s])?;
+                let lw = (max_a - max_d) + (ln_a - ln_d);
                 if !lw.is_finite() {
                     return None;
                 }

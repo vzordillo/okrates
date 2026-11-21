@@ -396,7 +396,6 @@ fn t2_interacting_lattice_gas_obeys_exact_grand_canonical_boltzmann_ctmc_oracle(
         }
         q[u][u] = -q[u].iter().sum::<f64>();
 
-        let mut seen_count = 0_usize;
         model.enumerate_events(st_u, &mut |ev, rate| {
             let mut next = st_u.clone();
             model.apply(&mut next, &ev).unwrap();
@@ -405,20 +404,18 @@ fn t2_interacting_lattice_gas_obeys_exact_grand_canonical_boltzmann_ctmc_oracle(
                 LatticeGasEvent::SingleSite { site, rule } => (0, site, 0, rule),
                 LatticeGasEvent::Pair { site, branch, rule } => (1, site, branch, rule),
             };
-            let &(v_ref, r_ref) = expected_events
-                .get(&key)
-                .unwrap_or_else(|| panic!("u={u} unexpected event {ev:?}"));
+            let (v_ref, r_ref) = expected_events
+                .remove(&key)
+                .unwrap_or_else(|| panic!("u={u} unexpected or duplicate event {ev:?}"));
             assert_eq!(v_model, v_ref, "u={u} ev={ev:?} target state mismatch");
             assert!(
                 (rate - r_ref).abs() <= 1e-12 * r_ref.max(1.0),
                 "u={u} ev={ev:?}: emitted {rate:.12e} vs independent {r_ref:.12e}"
             );
-            seen_count += 1;
         });
-        assert_eq!(
-            seen_count,
-            expected_events.len(),
-            "u={u}: omitted active transitions"
+        assert!(
+            expected_events.is_empty(),
+            "u={u}: omitted active transitions: {expected_events:?}"
         );
     }
 
@@ -1487,4 +1484,58 @@ fn t4_reversible_undo_checkpoint_roundtrip_and_validation_errors() {
     )
     .unwrap();
     assert_eq!(m_mixed.langmuir_equilibrium_coverage(0), None);
+
+    // 6. Site+bond energy cancellation on 2x2 periodic wraps (m_ij = 2) avoids NaN for pair & single rules.
+    let lat_2x2_bond = PeriodicLattice::square_2d([2, 2], 3.0e-10).unwrap();
+    let m_bond_cancel_pair = LatticeGas::new(
+        lat_2x2_bond.clone(),
+        1,
+        vec![],
+        vec![PairRule::dissociative_adsorption(0, 0, 1.0, 7.5).unwrap()],
+        Some(LatticeGasEnergetics {
+            temperature_k: 500.0,
+            site_energies_ev: vec![1e308],
+            pair_interactions_ev: vec![-1e308],
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        m_bond_cancel_pair.evaluate_pair_rate(&m_bond_cancel_pair.empty_state(), 0, 0, 0),
+        Some(7.5)
+    );
+    let m_bond_cancel_single = LatticeGas::new(
+        lat_2x2_bond.clone(),
+        1,
+        vec![SingleSiteRule::adsorption(0, 1.0, 7.5).unwrap()],
+        vec![],
+        Some(LatticeGasEnergetics {
+            temperature_k: 500.0,
+            site_energies_ev: vec![1e308],
+            pair_interactions_ev: vec![-0.5e308],
+        }),
+    )
+    .unwrap();
+    let st_one_nb = m_bond_cancel_single
+        .state_from_occupants(&[None, Some(0), None, None])
+        .unwrap();
+    assert_eq!(
+        m_bond_cancel_single.evaluate_single_rate(&st_one_nb, 0, 0),
+        Some(7.5)
+    );
+
+    // 7. Two desorption rules summing > f64::MAX (2 * 1e308 Hz) still yield exact 1/3 Langmuir coverage.
+    let m_huge_sum = LatticeGas::new(
+        lat_2x2_bond,
+        1,
+        vec![
+            SingleSiteRule::adsorption(0, 1.0, 1e308).unwrap(),
+            SingleSiteRule::desorption(0, 1e308).unwrap(),
+            SingleSiteRule::desorption(0, 1e308).unwrap(),
+        ],
+        vec![],
+        None,
+    )
+    .unwrap();
+    let cov_huge = m_huge_sum.langmuir_equilibrium_coverage(0).unwrap();
+    assert!((cov_huge[0] - (1.0 / 3.0)).abs() <= 1e-14);
 }
