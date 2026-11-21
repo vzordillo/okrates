@@ -272,18 +272,52 @@ fn t2_interacting_lattice_gas_obeys_exact_grand_canonical_boltzmann_ctmc_oracle(
         PairRule::dissociative_adsorption(0, 1, 1.0, k_dissoc_ab).unwrap(),
         PairRule::associative_desorption(0, 1, k_assoc_ab).unwrap(),
     ];
-    // Repulsive A-A (+0.045), attractive A-B (-0.055), mild repulsive B-B (+0.030).
+    // Repulsive A-A (+0.025 -> 0.05 eV per multiplicity-2 wraparound pair), attractive A-B (-0.055),
+    // mild repulsive B-B (+0.030).
+    let site_e = [-0.02_f64, 0.03_f64];
+    let pair_e = [0.025_f64, -0.055_f64, -0.055_f64, 0.030_f64];
     let ener = LatticeGasEnergetics {
         temperature_k: t_k,
-        site_energies_ev: vec![-0.02, 0.03],
-        pair_interactions_ev: vec![0.045, -0.055, -0.055, 0.030],
+        site_energies_ev: site_e.to_vec(),
+        pair_interactions_ev: pair_e.to_vec(),
     };
-    let model = LatticeGas::new(lat, 2, single_rules, pair_rules, Some(ener)).unwrap();
+    let model = LatticeGas::new(
+        lat.clone(),
+        2,
+        single_rules.clone(),
+        pair_rules.clone(),
+        Some(ener),
+    )
+    .unwrap();
 
-    // Enumerate all 3^4 = 81 lattice configurations and verify exact transition rates, energy deltas,
+    // Independent energy calculation over the four unordered 2x2 neighbor pairs with multiplicity 2.
+    assert_eq!(lat.site_coord_ticks(0), Some([0, 0, 0]));
+    assert_eq!(lat.site_coord_ticks(1), Some([0, 1, 0]));
+    assert_eq!(lat.site_coord_ticks(2), Some([1, 0, 0]));
+    assert_eq!(lat.site_coord_ticks(3), Some([1, 1, 0]));
+    let independent_energy = |occ: &[Option<usize>]| -> f64 {
+        let mut e = 0.0_f64;
+        for &o in occ {
+            if let Some(s) = o {
+                e += site_e[s];
+            }
+        }
+        for &(u, v) in &[(0_usize, 1_usize), (2, 3), (0, 2), (1, 3)] {
+            if let (Some(su), Some(sv)) = (occ[u], occ[v]) {
+                e += 2.0 * pair_e[su * 2 + sv];
+            }
+        }
+        e
+    };
+    assert!(
+        (independent_energy(&[Some(0), Some(0), None, None]) - (2.0 * (-0.02) + 0.05)).abs()
+            <= 1e-15
+    );
+
+    // Enumerate all 3^4 = 81 lattice configurations and verify exact energies, event catalogs,
     // detailed balance wrt grand-canonical Boltzmann weights, and exact CTMC transition matrix.
     let mut configs = Vec::with_capacity(81);
-    let mut idx_map = HashMap::with_capacity(81);
+    let mut energies_ref = Vec::with_capacity(81);
     let decode_code = |mut code: usize| -> Vec<Option<usize>> {
         let mut occ = vec![None; 4];
         for slot in &mut occ {
@@ -315,41 +349,77 @@ fn t2_interacting_lattice_gas_obeys_exact_grand_canonical_boltzmann_ctmc_oracle(
     for (code, slot) in unnorm_pi.iter_mut().enumerate() {
         let occ = decode_code(code);
         let st = model.state_from_occupants(&occ).unwrap();
-        let e = model.total_energy_ev(&st).unwrap();
+        let e_ref = independent_energy(&occ);
+        let e_model = model.total_energy_ev(&st).unwrap();
+        assert!(
+            (e_model - e_ref).abs() <= 1e-15,
+            "code={code}: model energy {e_model:.15e} vs independent {e_ref:.15e}"
+        );
         let n_a = st.species_count_on_surface(0).unwrap() as i32;
         let n_b = st.species_count_on_surface(1).unwrap() as i32;
-        *slot = lambda_a.powi(n_a) * lambda_b.powi(n_b) * (-e / kbt).exp();
-        idx_map.insert(occ, code);
+        *slot = lambda_a.powi(n_a) * lambda_b.powi(n_b) * (-e_ref / kbt).exp();
+        energies_ref.push(e_ref);
         configs.push(st);
     }
     let z_sum: f64 = unnorm_pi.iter().sum();
     let pi_exact: Vec<f64> = unnorm_pi.iter().map(|w| w / z_sum).collect();
 
     for (u, st_u) in configs.iter().enumerate() {
-        let e_u = model.total_energy_ev(st_u).unwrap();
-        let mut row_sum = 0.0_f64;
+        let occ_u = st_u.occupants();
+        let e_u = energies_ref[u];
+        let mut expected_events: HashMap<(u8, usize, usize, usize), (usize, f64)> = HashMap::new();
+        for site in 0..4 {
+            for (rule_idx, rule) in single_rules.iter().enumerate() {
+                if occ_u[site] == rule.from {
+                    let mut next_occ = occ_u.to_vec();
+                    next_occ[site] = rule.to;
+                    let v = encode_occ(&next_occ);
+                    let rate = rule.base_rate_hz * (-(energies_ref[v] - e_u) / (2.0 * kbt)).exp();
+                    expected_events.insert((0, site, 0, rule_idx), (v, rate));
+                    q[u][v] += rate;
+                }
+            }
+            for (branch, hop) in lat.hops(site).iter().enumerate() {
+                for (rule_idx, rule) in pair_rules.iter().enumerate() {
+                    if (occ_u[site], occ_u[hop.target]) == rule.from {
+                        let mut next_occ = occ_u.to_vec();
+                        next_occ[site] = rule.to.0;
+                        next_occ[hop.target] = rule.to.1;
+                        let v = encode_occ(&next_occ);
+                        let rate =
+                            rule.base_rate_hz * (-(energies_ref[v] - e_u) / (2.0 * kbt)).exp();
+                        expected_events.insert((1, site, branch, rule_idx), (v, rate));
+                        q[u][v] += rate;
+                    }
+                }
+            }
+        }
+        q[u][u] = -q[u].iter().sum::<f64>();
+
+        let mut seen_count = 0_usize;
         model.enumerate_events(st_u, &mut |ev, rate| {
             let mut next = st_u.clone();
             model.apply(&mut next, &ev).unwrap();
-            let v = encode_occ(next.occupants());
-            let e_v = model.total_energy_ev(&next).unwrap();
-            let de = e_v - e_u;
-            let expected_rate = match ev {
-                LatticeGasEvent::SingleSite { rule, .. } => {
-                    model.single_rules()[rule].base_rate_hz * (-de / (2.0 * kbt)).exp()
-                }
-                LatticeGasEvent::Pair { rule, .. } => {
-                    model.pair_rules()[rule].base_rate_hz * (-de / (2.0 * kbt)).exp()
-                }
+            let v_model = encode_occ(next.occupants());
+            let key = match ev {
+                LatticeGasEvent::SingleSite { site, rule } => (0, site, 0, rule),
+                LatticeGasEvent::Pair { site, branch, rule } => (1, site, branch, rule),
             };
+            let &(v_ref, r_ref) = expected_events
+                .get(&key)
+                .unwrap_or_else(|| panic!("u={u} unexpected event {ev:?}"));
+            assert_eq!(v_model, v_ref, "u={u} ev={ev:?} target state mismatch");
             assert!(
-                (rate - expected_rate).abs() <= 1e-12 * expected_rate.max(1.0),
-                "u={u} ev={ev:?}: emitted {rate:.12e} vs exact global {expected_rate:.12e}"
+                (rate - r_ref).abs() <= 1e-12 * r_ref.max(1.0),
+                "u={u} ev={ev:?}: emitted {rate:.12e} vs independent {r_ref:.12e}"
             );
-            q[u][v] += rate;
-            row_sum += rate;
+            seen_count += 1;
         });
-        q[u][u] = -row_sum;
+        assert_eq!(
+            seen_count,
+            expected_events.len(),
+            "u={u}: omitted active transitions"
+        );
     }
 
     // Check detailed balance pi(u) * Q(u, v) == pi(v) * Q(v, u) for all u != v.
@@ -852,29 +922,106 @@ fn t4_reversible_undo_checkpoint_roundtrip_and_validation_errors() {
     );
     assert_eq!(work, before_err);
 
-    // Reversible undo restores exact bitwise state for every transition class.
-    let evs = [
-        LatticeGasEvent::SingleSite { site: 0, rule: 0 }, // 0: None -> A
-        LatticeGasEvent::SingleSite { site: 0, rule: 2 }, // 0: A -> B
-        LatticeGasEvent::Pair {
-            site: 1,
-            branch: 0,
-            rule: 0,
-        }, // (1, target): (None, None) -> (B, A)
-        LatticeGasEvent::Pair {
-            site: 1,
-            branch: 0,
-            rule: 2,
-        }, // (1, target): (B, A) -> (None, None)
-        LatticeGasEvent::SingleSite { site: 0, rule: 1 }, // precondition check later
-    ];
-    let u0 = model.apply_reversible(&mut work, &evs[0]).unwrap();
-    model.check_invariants(&work).unwrap();
-    let u1 = model.apply_reversible(&mut work, &evs[1]).unwrap();
+    // Reversible undo restores exact bitwise state immediately across all 7 single and pair rule classes.
     let target_from_1 = lat.hops(1)[0].target;
-    let u2 = model.apply_reversible(&mut work, &evs[2]).unwrap();
-    assert_eq!(work.occupant(1), Some(Some(1)));
-    assert_eq!(work.occupant(target_from_1), Some(Some(0)));
+    let make_pair_init = |a: Option<usize>, b: Option<usize>| -> Vec<Option<usize>> {
+        let mut occ = vec![None; 6];
+        occ[1] = a;
+        occ[target_from_1] = b;
+        occ
+    };
+    let single_only_a = vec![Some(0), None, None, None, None, None];
+    let undo_cases = vec![
+        (
+            "single_ads",
+            vec![None; 6],
+            LatticeGasEvent::SingleSite { site: 0, rule: 0 },
+            vec![(0, Some(0))],
+        ),
+        (
+            "single_des",
+            single_only_a.clone(),
+            LatticeGasEvent::SingleSite { site: 0, rule: 1 },
+            vec![(0, None)],
+        ),
+        (
+            "single_conv",
+            single_only_a,
+            LatticeGasEvent::SingleSite { site: 0, rule: 2 },
+            vec![(0, Some(1))],
+        ),
+        (
+            "pair_dissoc_ads",
+            vec![None; 6],
+            LatticeGasEvent::Pair {
+                site: 1,
+                branch: 0,
+                rule: 0,
+            },
+            vec![(1, Some(1)), (target_from_1, Some(0))],
+        ),
+        (
+            "pair_diffusion",
+            make_pair_init(Some(0), None),
+            LatticeGasEvent::Pair {
+                site: 1,
+                branch: 0,
+                rule: 1,
+            },
+            vec![(1, None), (target_from_1, Some(0))],
+        ),
+        (
+            "pair_assoc_des",
+            make_pair_init(Some(1), Some(0)),
+            LatticeGasEvent::Pair {
+                site: 1,
+                branch: 0,
+                rule: 2,
+            },
+            vec![(1, None), (target_from_1, None)],
+        ),
+        (
+            "pair_exchange_rxn",
+            make_pair_init(Some(0), Some(1)),
+            LatticeGasEvent::Pair {
+                site: 1,
+                branch: 0,
+                rule: 3,
+            },
+            vec![(1, Some(1)), (target_from_1, Some(0))],
+        ),
+    ];
+    for (label, occ_init, ev, expected_occ) in undo_cases {
+        let mut st = model.state_from_occupants(&occ_init).unwrap();
+        let pre = st.clone();
+        let undo = model.apply_reversible(&mut st, &ev).unwrap();
+        assert_ne!(st, pre, "{label} apply did not change state");
+        model.check_invariants(&st).unwrap();
+        assert_eq!(st.total_events(), 1, "{label} event count mismatch");
+        for (site, exp) in expected_occ {
+            assert_eq!(st.occupant(site), Some(exp), "{label} site {site} mismatch");
+        }
+        model.undo(&mut st, undo);
+        assert_eq!(st, pre, "{label} undo did not restore bitwise state");
+    }
+
+    // Chained apply_reversible and LIFO undo across single + pair steps.
+    let u0 = model
+        .apply_reversible(&mut work, &LatticeGasEvent::SingleSite { site: 0, rule: 0 })
+        .unwrap();
+    let u1 = model
+        .apply_reversible(&mut work, &LatticeGasEvent::SingleSite { site: 0, rule: 2 })
+        .unwrap();
+    let u2 = model
+        .apply_reversible(
+            &mut work,
+            &LatticeGasEvent::Pair {
+                site: 1,
+                branch: 0,
+                rule: 0,
+            },
+        )
+        .unwrap();
     assert_eq!(work.total_events(), 3);
     model.undo(&mut work, u2);
     model.undo(&mut work, u1);
@@ -965,16 +1112,16 @@ fn t4_reversible_undo_checkpoint_roundtrip_and_validation_errors() {
     assert!(model.decode_state(&raw[..raw.len() - 1]).is_err());
     assert!(model.decode_state(&raw[..raw.len() - 8]).is_err());
 
-    // Word 5 is occupants[0] (after 5-word header); inject invalid species 2 => error.
+    // Word 6 is occupants[0] (after 6-word header); inject invalid species 2 => error.
     let mut bad_sp = raw.clone();
-    bad_sp[40..48].copy_from_slice(&2_u64.to_le_bytes());
+    bad_sp[48..56].copy_from_slice(&2_u64.to_le_bytes());
     assert!(model.decode_state(&bad_sp).is_err());
 
     // CounterOverflow on u64::MAX fired single rule count.
     let mut overflow_raw = Vec::new();
     model.encode_state(&model.empty_state(), &mut overflow_raw);
-    // Word offsets: 5 header + 6 occupants = word 11 is single_rule_counts[0] (bytes 88..96).
-    overflow_raw[88..96].copy_from_slice(&u64::MAX.to_le_bytes());
+    // Word offsets: 6 header + 6 occupants = word 12 is single_rule_counts[0] (bytes 96..104).
+    overflow_raw[96..104].copy_from_slice(&u64::MAX.to_le_bytes());
     let mut st_overflow = model.decode_state(&overflow_raw).unwrap();
     assert_eq!(
         model
@@ -1076,13 +1223,14 @@ fn t4_reversible_undo_checkpoint_roundtrip_and_validation_errors() {
     // Log-space Boltzmann modulation handles subnormal, underflow, and factor-overflow cancellation accurately.
     let k_t = 1.0_f64;
     // Note modulation computes exp(-delta_e / (2 * k_B * T)).
+    assert!((750.0_f64).exp().is_infinite());
     let e_subnormal = 720.0 * 2.0 * BOLTZMANN_EV_PER_K * k_t;
     let e_underflow = 750.0 * 2.0 * BOLTZMANN_EV_PER_K * k_t;
-    let e_overflow_factor = -500.0 * 2.0 * BOLTZMANN_EV_PER_K * k_t;
+    let e_overflow_factor = -750.0 * 2.0 * BOLTZMANN_EV_PER_K * k_t;
     for (base, energy_ev, log_exp) in [
         (1e30_f64, e_subnormal, -720.0_f64),
         (1e30_f64, e_underflow, -750.0_f64),
-        (1e-200_f64, e_overflow_factor, 500.0_f64),
+        (1e-200_f64, e_overflow_factor, 750.0_f64),
     ] {
         let m_scale = LatticeGas::new(
             lat.clone(),
@@ -1104,4 +1252,239 @@ fn t4_reversible_undo_checkpoint_roundtrip_and_validation_errors() {
             "rate {r:e} vs expected {expected:e}"
         );
     }
+
+    // 1. turnover_frequency_per_site_hz does not overflow site_count * elapsed_s at elapsed_s = 1e308.
+    let lat_2x2 = PeriodicLattice::square_2d([2, 2], 3.0e-10).unwrap();
+    let m_2x2 = LatticeGas::new(
+        lat_2x2,
+        1,
+        vec![SingleSiteRule::adsorption(0, 1.0, 2.0).unwrap()],
+        vec![],
+        None,
+    )
+    .unwrap();
+    let mut st_tof = m_2x2.empty_state();
+    m_2x2
+        .apply(
+            &mut st_tof,
+            &LatticeGasEvent::SingleSite { site: 0, rule: 0 },
+        )
+        .unwrap();
+    let tof_huge = st_tof
+        .turnover_frequency_per_site_hz(1e308, &[0], &[])
+        .unwrap();
+    let exp_tof_huge = 0.25_f64 / 1e308;
+    assert!(
+        tof_huge > 0.0 && (tof_huge - exp_tof_huge).abs() / exp_tof_huge <= 1e-12,
+        "tof_huge={tof_huge:e} vs {exp_tof_huge:e}"
+    );
+
+    // 2. Unrepresentable species_count histogram size returns Err(TooManySlots) instead of panicking in empty_state.
+    assert_eq!(
+        LatticeGas::new(
+            lat.clone(),
+            isize::MAX as usize,
+            vec![SingleSiteRule::adsorption(0, 1.0, 1.0).unwrap()],
+            vec![],
+            None,
+        )
+        .unwrap_err(),
+        LatticeGasError::TooManySlots(isize::MAX as usize)
+    );
+
+    // 3. Reordered rules of identical slice length are rejected via rules_hash across all state/checkpoint seams,
+    //    while identical ordered rules with updated rates accept the existing state.
+    let r_a_ads = SingleSiteRule::adsorption(0, 1.0, 5.0).unwrap();
+    let r_b_ads = SingleSiteRule::adsorption(1, 1.0, 5.0).unwrap();
+    let m_ord_ab = LatticeGas::new(lat.clone(), 2, vec![r_a_ads, r_b_ads], vec![], None).unwrap();
+    let m_ord_ba = LatticeGas::new(lat.clone(), 2, vec![r_b_ads, r_a_ads], vec![], None).unwrap();
+    let m_ord_ab_fast = LatticeGas::new(
+        lat.clone(),
+        2,
+        vec![
+            SingleSiteRule::adsorption(0, 2.0, 5.0).unwrap(),
+            SingleSiteRule::adsorption(1, 2.0, 5.0).unwrap(),
+        ],
+        vec![],
+        None,
+    )
+    .unwrap();
+    let mut st_ab = m_ord_ab.empty_state();
+    m_ord_ab
+        .apply(
+            &mut st_ab,
+            &LatticeGasEvent::SingleSite { site: 0, rule: 0 },
+        )
+        .unwrap();
+    assert_eq!(m_ord_ab_fast.check_invariants(&st_ab), Ok(()));
+    assert!(
+        Simulation::new(m_ord_ab_fast.clone(), st_ab.clone(), 11)
+            .step()
+            .is_ok()
+    );
+    assert!(IncrementalSimulation::new(m_ord_ab_fast.clone(), st_ab.clone(), 11).is_ok());
+    let mut raw_ab = Vec::new();
+    m_ord_ab.encode_state(&st_ab, &mut raw_ab);
+    assert_eq!(m_ord_ab_fast.decode_state(&raw_ab).unwrap(), st_ab);
+
+    assert!(matches!(
+        m_ord_ba.check_invariants(&st_ab),
+        Err(LatticeGasError::StateMismatch(_))
+    ));
+    assert!(matches!(
+        Simulation::new(m_ord_ba.clone(), st_ab.clone(), 11).step(),
+        Err(SimError::InvalidRate { .. })
+    ));
+    assert!(matches!(
+        IncrementalSimulation::new(m_ord_ba.clone(), st_ab.clone(), 11),
+        Err(SimError::InvalidRate { .. })
+    ));
+    let mut st_ba_buf = st_ab.clone();
+    assert!(matches!(
+        m_ord_ba.apply_reversible(
+            &mut st_ba_buf,
+            &LatticeGasEvent::SingleSite { site: 1, rule: 0 }
+        ),
+        Err(LatticeGasError::StateMismatch(_))
+    ));
+    assert!(m_ord_ba.decode_state(&raw_ab).is_err());
+
+    // 4. Energy-neutral exchange with extreme opposite site energies [-1e308, 1e308] cancels cleanly without NaN.
+    let m_extreme_swap = LatticeGas::new(
+        lat.clone(),
+        2,
+        vec![],
+        vec![PairRule::reaction((Some(0), Some(1)), (Some(1), Some(0)), 7.5).unwrap()],
+        Some(LatticeGasEnergetics {
+            temperature_k: 500.0,
+            site_energies_ev: vec![-1e308, 1e308],
+            pair_interactions_ev: vec![0.0; 4],
+        }),
+    )
+    .unwrap();
+    let st_swap = m_extreme_swap
+        .state_from_occupants(&make_pair_init(Some(0), Some(1)))
+        .unwrap();
+    // Make sure hop site 0 vs branch works; pair is at (site 1, target_from_1).
+    assert_eq!(
+        m_extreme_swap.evaluate_pair_rate(&st_swap, 1, 0, 0),
+        Some(7.5)
+    );
+
+    // 5. Langmuir helper: reverse diffusion tuple, intra-type vs cross-type multi-sublattice hops,
+    //    and log-space normalization for 1.0 Hz vs 1e-310 Hz.
+    let rev_diff = PairRule::reaction((None, Some(0)), (Some(0), None), 9.0).unwrap();
+    let bilayers = PeriodicLattice::from_unit_cell(
+        [2, 1, 1],
+        [1, 1, 2],
+        [true, false, false],
+        [
+            [3.0e-10, 0.0, 0.0],
+            [0.0, 3.0e-10, 0.0],
+            [0.0, 0.0, 3.0e-10],
+        ],
+        &[
+            BasisSite {
+                offset_ticks: [0, 0, 0],
+                site_type: 0,
+            },
+            BasisSite {
+                offset_ticks: [0, 0, 1],
+                site_type: 1,
+            },
+        ],
+        &[
+            HopStencil {
+                from_basis: 0,
+                delta_ticks: [1, 0, 0],
+                pathway: 0,
+            },
+            HopStencil {
+                from_basis: 0,
+                delta_ticks: [-1, 0, 0],
+                pathway: 0,
+            },
+            HopStencil {
+                from_basis: 1,
+                delta_ticks: [1, 0, 0],
+                pathway: 0,
+            },
+            HopStencil {
+                from_basis: 1,
+                delta_ticks: [-1, 0, 0],
+                pathway: 0,
+            },
+        ],
+    )
+    .unwrap();
+    let m_intra = LatticeGas::new(
+        bilayers,
+        1,
+        vec![
+            SingleSiteRule::adsorption(0, 1.0, 1.0)
+                .unwrap()
+                .with_site_type(0),
+            SingleSiteRule::desorption(0, 1e-310)
+                .unwrap()
+                .with_site_type(0),
+            SingleSiteRule::adsorption(0, 1.0, 3.0)
+                .unwrap()
+                .with_site_type(1),
+            SingleSiteRule::desorption(0, 1.0)
+                .unwrap()
+                .with_site_type(1),
+        ],
+        vec![rev_diff],
+        None,
+    )
+    .unwrap();
+    assert_eq!(m_intra.langmuir_equilibrium_coverage(0), Some(vec![1.0]));
+    let cov1 = m_intra.langmuir_equilibrium_coverage(1).unwrap();
+    assert!((cov1[0] - 0.75).abs() <= 1e-14);
+
+    let bilayers_mixed = PeriodicLattice::from_unit_cell(
+        [2, 1, 1],
+        [1, 1, 2],
+        [true, false, false],
+        [
+            [3.0e-10, 0.0, 0.0],
+            [0.0, 3.0e-10, 0.0],
+            [0.0, 0.0, 3.0e-10],
+        ],
+        &[
+            BasisSite {
+                offset_ticks: [0, 0, 0],
+                site_type: 0,
+            },
+            BasisSite {
+                offset_ticks: [0, 0, 1],
+                site_type: 1,
+            },
+        ],
+        &[
+            HopStencil {
+                from_basis: 0,
+                delta_ticks: [0, 0, 1],
+                pathway: 0,
+            },
+            HopStencil {
+                from_basis: 1,
+                delta_ticks: [0, 0, -1],
+                pathway: 0,
+            },
+        ],
+    )
+    .unwrap();
+    let m_mixed = LatticeGas::new(
+        bilayers_mixed,
+        1,
+        vec![
+            SingleSiteRule::adsorption(0, 1.0, 2.0).unwrap(),
+            SingleSiteRule::desorption(0, 1.0).unwrap(),
+        ],
+        vec![rev_diff],
+        None,
+    )
+    .unwrap();
+    assert_eq!(m_mixed.langmuir_equilibrium_coverage(0), None);
 }

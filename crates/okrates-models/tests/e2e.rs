@@ -880,6 +880,19 @@ fn surface_catalysis_small() {
          mean_tof_per_site_hz = 5.937500 mean_co2_events = 4.750000 mean_steps = 30.000000\n\
          conservation = verified\n"
     );
+
+    let (code_z, stdout_z, stderr_z) =
+        run(example("surface_catalysis").args(["19", "2", "0.05", "4", "4", "0.0", "0.0"]));
+    assert_eq!(code_z, 0, "stderr: {stderr_z}");
+    assert_eq!(stderr_z, "");
+    assert_eq!(
+        stdout_z,
+        "surface = square2d cells = [4, 4] sites = 16 T = 550 p_CO = 0 p_O2 = 0\n\
+         t_end = 0.05 runs = 2 seed = 19\n\
+         mean_theta_CO = 0.000000 mean_theta_O = 0.000000 mean_theta_empty = 1.000000\n\
+         mean_tof_per_site_hz = 0.000000 mean_co2_events = 0.000000 mean_steps = 0.000000\n\
+         conservation = verified\n"
+    );
 }
 
 #[test]

@@ -8,8 +8,10 @@
 //!
 //! When [`LatticeGasEnergetics`] is configured, rate prefactors are modulated by the symmetric
 //! Boltzmann factor `exp(-delta_E_local / (2 * k_B * T))`, where `delta_E_local` is the exact
-//! configuration-energy change including on-site energies and nearest-neighbor lateral pair bonds,
-//! preserving grand-canonical detailed balance across arbitrary periodic multiplicities.
+//! configuration-energy change including on-site energies and nearest-neighbor lateral pair bonds.
+//! Provided reverse transitions exist and forward/reverse prefactors are thermodynamically compatible
+//! (as tested in equilibrium suites), this preserves grand-canonical detailed balance; irreversible
+//! rules remain supported for driven catalysis.
 
 use std::error::Error;
 use std::fmt;
@@ -228,7 +230,6 @@ impl SingleSiteRule {
         })
     }
 
-    /// Restricts this rule to a specific lattice `site_type`.
     pub fn with_site_type(mut self, site_type: usize) -> Self {
         self.site_type = Some(site_type);
         self
@@ -237,6 +238,11 @@ impl SingleSiteRule {
 
 /// Elementary two-site nearest-neighbor process (`(site, neighbor): from -> to`),
 /// optionally restricted to one lattice `pathway`.
+///
+/// Rates are evaluated per directed neighbor branch `(site -> neighbor)`. Consequently, symmetric pair
+/// rules such as `dissociative_adsorption(s, s, ...)` or homonuclear `associative_desorption(s, s, ...)`
+/// match both directions of each reciprocal lattice bond and contribute `base_rate_hz` per directed match
+/// (pass `0.5 * k_bond` when converting a rate per physical undirected bond).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PairRule {
     pub from: (Option<usize>, Option<usize>),
@@ -302,7 +308,6 @@ impl PairRule {
         })
     }
 
-    /// Restricts this pair rule to a specific directed `pathway` on the lattice.
     pub fn with_pathway(mut self, pathway: usize) -> Self {
         self.pathway = Some(pathway);
         self
@@ -310,6 +315,10 @@ impl PairRule {
 }
 
 /// Optional on-site energies and nearest-neighbor lateral interactions in electronvolts.
+///
+/// Applied via symmetric Boltzmann modulation `exp(-delta_E_local / (2 * k_B * T))`; ensures
+/// grand-canonical detailed balance when every transition has a compatible reverse rule, while leaving
+/// irreversible driven rules unmodified except for local barrier modulation.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LatticeGasEnergetics {
     pub temperature_k: f64,
@@ -390,6 +399,7 @@ pub struct LatticeGasUndo {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LatticeGasState {
     geometry_hash: u64,
+    rules_hash: u64,
     occupants: Vec<Option<usize>>,
     species_counts: Vec<usize>,
     single_rule_counts: Vec<u64>,
@@ -485,8 +495,39 @@ impl LatticeGasState {
             let count = self.pair_rule_counts.get(r)?;
             total = total.checked_add(u128::from(*count))?;
         }
-        Some((total as f64) / ((self.occupants.len() as f64) * elapsed_s))
+        let per_site = (total as f64) / (self.occupants.len() as f64);
+        Some(per_site / elapsed_s)
     }
+}
+
+fn fnv1a_mix_u64(hash: &mut u64, val: u64) {
+    for b in val.to_le_bytes() {
+        *hash ^= u64::from(b);
+        *hash = hash.wrapping_mul(0x100000001b3);
+    }
+}
+
+fn compute_rules_hash(single_rules: &[SingleSiteRule], pair_rules: &[PairRule]) -> u64 {
+    let mut hash = 0xcbf29ce484222325_u64;
+    for &b in b"okrates.lattice_gas.rules.v1" {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    fnv1a_mix_u64(&mut hash, single_rules.len() as u64);
+    for r in single_rules {
+        fnv1a_mix_u64(&mut hash, r.from.map_or(u64::MAX, |v| v as u64));
+        fnv1a_mix_u64(&mut hash, r.to.map_or(u64::MAX, |v| v as u64));
+        fnv1a_mix_u64(&mut hash, r.site_type.map_or(u64::MAX, |v| v as u64));
+    }
+    fnv1a_mix_u64(&mut hash, pair_rules.len() as u64);
+    for r in pair_rules {
+        fnv1a_mix_u64(&mut hash, r.from.0.map_or(u64::MAX, |v| v as u64));
+        fnv1a_mix_u64(&mut hash, r.from.1.map_or(u64::MAX, |v| v as u64));
+        fnv1a_mix_u64(&mut hash, r.to.0.map_or(u64::MAX, |v| v as u64));
+        fnv1a_mix_u64(&mut hash, r.to.1.map_or(u64::MAX, |v| v as u64));
+        fnv1a_mix_u64(&mut hash, r.pathway.map_or(u64::MAX, |v| v as u64));
+    }
+    hash
 }
 
 /// Multi-species lattice-gas KMC model supporting adsorption, desorption, diffusion,
@@ -497,6 +538,7 @@ pub struct LatticeGas {
     species_count: usize,
     single_rules: Vec<SingleSiteRule>,
     pair_rules: Vec<PairRule>,
+    rules_hash: u64,
     energetics: Option<NormalizedEnergetics>,
     has_pair_interactions: bool,
     site_stride: usize,
@@ -528,11 +570,11 @@ impl LatticeGas {
         if species_count == 0 {
             return Err(LatticeGasError::ZeroSpecies);
         }
-        if usize::try_from(u64::MAX).is_ok_and(|max_u64| species_count >= max_u64) {
-            return Err(LatticeGasError::SpeciesOutOfRange {
-                species: species_count,
-                species_count,
-            });
+        let max_species_layout = (isize::MAX as usize) / std::mem::size_of::<usize>();
+        if species_count > max_species_layout
+            || usize::try_from(u64::MAX).is_ok_and(|max_u64| species_count >= max_u64)
+        {
+            return Err(LatticeGasError::TooManySlots(species_count));
         }
         if single_rules.is_empty() && pair_rules.is_empty() {
             return Err(LatticeGasError::NoRules);
@@ -646,12 +688,14 @@ impl LatticeGas {
             .checked_mul(site_stride)
             .ok_or(LatticeGasError::TooManySlots(usize::MAX))?;
         SumTree::check_len(total_slots).map_err(|_| LatticeGasError::TooManySlots(total_slots))?;
+        let rules_hash = compute_rules_hash(&single_rules, &pair_rules);
 
         Ok(Self {
             lattice,
             species_count,
             single_rules,
             pair_rules,
+            rules_hash,
             energetics: norm_ener,
             has_pair_interactions,
             site_stride,
@@ -685,6 +729,7 @@ impl LatticeGas {
     pub fn empty_state(&self) -> LatticeGasState {
         LatticeGasState {
             geometry_hash: self.lattice.geometry_hash(),
+            rules_hash: self.rules_hash,
             occupants: vec![None; self.lattice.site_count()],
             species_counts: vec![0; self.species_count],
             single_rule_counts: vec![0; self.single_rules.len()],
@@ -716,6 +761,7 @@ impl LatticeGas {
         }
         Ok(LatticeGasState {
             geometry_hash: self.lattice.geometry_hash(),
+            rules_hash: self.rules_hash,
             occupants: occupants.to_vec(),
             species_counts,
             single_rule_counts: vec![0; self.single_rules.len()],
@@ -728,6 +774,11 @@ impl LatticeGas {
         if state.geometry_hash != self.lattice.geometry_hash() {
             return Err(LatticeGasError::StateMismatch(
                 "state lattice geometry disagrees with model lattice",
+            ));
+        }
+        if state.rules_hash != self.rules_hash {
+            return Err(LatticeGasError::StateMismatch(
+                "state rule definitions disagree with model rules",
             ));
         }
         if state.occupants.len() != self.lattice.site_count() {
@@ -825,8 +876,17 @@ impl LatticeGas {
     ) -> f64 {
         let t_site = self.lattice.site_type(site).unwrap_or(0);
         let t_target = self.lattice.site_type(target).unwrap_or(0);
-        let mut delta = (ener.site_energy(t_site, to.0) - ener.site_energy(t_site, from.0))
-            + (ener.site_energy(t_target, to.1) - ener.site_energy(t_target, from.1));
+        let e_to0 = ener.site_energy(t_site, to.0);
+        let e_from0 = ener.site_energy(t_site, from.0);
+        let e_to1 = ener.site_energy(t_target, to.1);
+        let e_from1 = ener.site_energy(t_target, from.1);
+        let direct_site = (e_to0 - e_from0) + (e_to1 - e_from1);
+        let mut delta = if direct_site.is_finite() {
+            direct_site
+        } else {
+            let scaled = (0.25 * e_to0 - 0.25 * e_from0) + (0.25 * e_to1 - 0.25 * e_from1);
+            4.0 * scaled
+        };
         if self.has_pair_interactions {
             let mut direct_bonds = 0_usize;
             for hop in self.lattice.hops(site) {
@@ -934,24 +994,45 @@ impl LatticeGas {
         Some(self.pair_rate_at(state, site, branch, rule))
     }
 
-    /// Computes exact non-interacting competitive Langmuir equilibrium coverages `theta_s` at `site_type`.
+    /// Computes non-interacting competitive Langmuir stationary coverages `theta_s` at `site_type`
+    /// starting from an initially empty surface (`theta_s = 0` for any species lacking adsorption
+    /// and desorption channels, which is not a unique equilibrium across arbitrary initial states when a
+    /// species cannot exchange occupancy).
     ///
     /// Returns `None` outside the pure Langmuir domain: when `site_type` is out of range, lateral pair
-    /// interactions are non-zero, any non-adsorption/desorption conversion or pair-reaction rule exists,
-    /// multi-type lattices combine pair diffusion across types, or any adsorbing species has zero total
-    /// desorption rate.
+    /// interactions are non-zero, any non-diffusion pair rule or single-site conversion exists, an active
+    /// diffusion rule crosses between different lattice site types, or any adsorbing species has zero
+    /// total desorption rate.
     pub fn langmuir_equilibrium_coverage(&self, site_type: usize) -> Option<Vec<f64>> {
         if site_type >= self.lattice.type_count() || self.has_pair_interactions {
             return None;
         }
+        let mut active_diffusion_pathways: Vec<Option<usize>> = Vec::new();
         for r in &self.pair_rules {
             match (r.from, r.to) {
-                ((Some(s1), None), (None, Some(s2))) if s1 == s2 => {}
+                ((Some(s1), None), (None, Some(s2))) | ((None, Some(s1)), (Some(s2), None))
+                    if s1 == s2 =>
+                {
+                    if r.base_rate_hz > 0.0 {
+                        active_diffusion_pathways.push(r.pathway);
+                    }
+                }
                 _ => return None,
             }
         }
-        if !self.pair_rules.is_empty() && self.lattice.type_count() > 1 {
-            return None;
+        if !active_diffusion_pathways.is_empty() && self.lattice.type_count() > 1 {
+            for site in 0..self.lattice.site_count() {
+                let st_from = self.lattice.site_type(site);
+                for hop in self.lattice.hops(site) {
+                    if self.lattice.site_type(hop.target) != st_from
+                        && active_diffusion_pathways
+                            .iter()
+                            .any(|pw| pw.is_none_or(|p| p == hop.pathway))
+                    {
+                        return None;
+                    }
+                }
+            }
         }
         let mut ads_sum = vec![0.0_f64; self.species_count];
         let mut des_sum = vec![0.0_f64; self.species_count];
@@ -984,25 +1065,41 @@ impl LatticeGas {
             }
         }
 
-        let mut ks = vec![0.0_f64; self.species_count];
-        let mut denom = 1.0_f64;
+        // Normalize Boltzmann/Langmuir weights in log space including vacancy log-weight = 0.0
+        // so large K = ads / des ratios do not overflow while preserving genuinely missing desorption.
+        let mut log_weights = vec![None; self.species_count];
+        let mut max_log = 0.0_f64;
         for s in 0..self.species_count {
+            if !ads_sum[s].is_finite() || !des_sum[s].is_finite() {
+                return None;
+            }
             if ads_sum[s] > 0.0 {
-                if des_sum[s] <= 0.0 || !des_sum[s].is_finite() {
+                if des_sum[s] <= 0.0 {
                     return None;
                 }
-                let k = ads_sum[s] / des_sum[s];
-                if !k.is_finite() {
+                let lw = ads_sum[s].ln() - des_sum[s].ln();
+                if !lw.is_finite() {
                     return None;
                 }
-                ks[s] = k;
-                denom += k;
+                if lw > max_log {
+                    max_log = lw;
+                }
+                log_weights[s] = Some(lw);
+            }
+        }
+        let mut weights = vec![0.0_f64; self.species_count];
+        let mut denom = (-max_log).exp();
+        for (slot, lw_opt) in weights.iter_mut().zip(log_weights) {
+            if let Some(lw) = lw_opt {
+                let w = (lw - max_log).exp();
+                *slot = w;
+                denom += w;
             }
         }
         if !denom.is_finite() || denom <= 0.0 {
             return None;
         }
-        Some(ks.into_iter().map(|k| k / denom).collect())
+        Some(weights.into_iter().map(|w| w / denom).collect())
     }
 
     #[inline]
@@ -1376,6 +1473,7 @@ impl Checkpointable for LatticeGas {
 
     fn encode_state(&self, state: &Self::State, out: &mut Vec<u8>) {
         out.extend_from_slice(&state.geometry_hash.to_le_bytes());
+        out.extend_from_slice(&state.rules_hash.to_le_bytes());
         out.extend_from_slice(&(state.occupants.len() as u64).to_le_bytes());
         out.extend_from_slice(&(state.species_counts.len() as u64).to_le_bytes());
         out.extend_from_slice(&(state.single_rule_counts.len() as u64).to_le_bytes());
@@ -1408,6 +1506,13 @@ impl Checkpointable for LatticeGas {
         if geom_hash != self.lattice.geometry_hash() {
             return Err("lattice geometry hash differs from model lattice".into());
         }
+        let rules_hash = words
+            .next()
+            .map(u64::from_le_bytes)
+            .ok_or("missing lattice-gas rules hash word")?;
+        if rules_hash != self.rules_hash {
+            return Err("rule definitions hash differs from model rules".into());
+        }
         let site_count = self.lattice.site_count();
         let single_len = self.single_rules.len();
         let pair_len = self.pair_rules.len();
@@ -1434,7 +1539,7 @@ impl Checkpointable for LatticeGas {
         {
             return Err("lattice-gas state header disagrees with model dimensions".into());
         }
-        let expected_words = 5_usize
+        let expected_words = 6_usize
             .checked_add(site_count)
             .and_then(|w| w.checked_add(single_len))
             .and_then(|w| w.checked_add(pair_len))

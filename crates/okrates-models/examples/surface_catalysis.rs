@@ -121,35 +121,41 @@ fn main() {
             ctx.rng(StreamRole::Dynamics),
         )
         .map_err(|err| err.to_string())?;
-        let traj = sample_trajectory(&mut sim, &grid, None, AbsorptionPolicy::Error, |m, st| {
-            m.check_invariants(st).map_err(|err| err.to_string())?;
-            let n_co = st
-                .species_count_on_surface(0)
-                .ok_or_else(|| "missing CO count".to_string())?;
-            let n_o = st
-                .species_count_on_surface(1)
-                .ok_or_else(|| "missing O count".to_string())?;
-            let co_ads = st.single_rule_count(0).unwrap_or(0);
-            let co_des = st.single_rule_count(1).unwrap_or(0);
-            let o2_ads = st.pair_rule_count(0).unwrap_or(0);
-            let o2_des = st.pair_rule_count(1).unwrap_or(0);
-            let co2_lh = st.pair_rule_count(4).unwrap_or(0);
-            if co_ads != (n_co as u64) + co_des + co2_lh
-                || 2 * o2_ads != (n_o as u64) + 2 * o2_des + co2_lh
-            {
-                return Err("stoichiometric surface balance violated".to_string());
-            }
-            let tof_hz = st
-                .turnover_frequency_per_site_hz(args.t_end, &[], &[4])
-                .ok_or_else(|| "invalid TOF denominator".to_string())?;
-            Ok::<_, String>((
-                st.coverage(0).unwrap_or(0.0),
-                st.coverage(1).unwrap_or(0.0),
-                st.empty_fraction(),
-                tof_hz,
-                co2_lh,
-            ))
-        })
+        let traj = sample_trajectory(
+            &mut sim,
+            &grid,
+            None,
+            AbsorptionPolicy::HoldFinal,
+            |m, st| {
+                m.check_invariants(st).map_err(|err| err.to_string())?;
+                let n_co = st
+                    .species_count_on_surface(0)
+                    .ok_or_else(|| "missing CO count".to_string())?;
+                let n_o = st
+                    .species_count_on_surface(1)
+                    .ok_or_else(|| "missing O count".to_string())?;
+                let co_ads = st.single_rule_count(0).unwrap_or(0);
+                let co_des = st.single_rule_count(1).unwrap_or(0);
+                let o2_ads = st.pair_rule_count(0).unwrap_or(0);
+                let o2_des = st.pair_rule_count(1).unwrap_or(0);
+                let co2_lh = st.pair_rule_count(4).unwrap_or(0);
+                if co_ads != (n_co as u64) + co_des + co2_lh
+                    || 2 * o2_ads != (n_o as u64) + 2 * o2_des + co2_lh
+                {
+                    return Err("stoichiometric surface balance violated".to_string());
+                }
+                let tof_hz = st
+                    .turnover_frequency_per_site_hz(args.t_end, &[], &[4])
+                    .ok_or_else(|| "invalid TOF denominator".to_string())?;
+                Ok::<_, String>((
+                    st.coverage(0).unwrap_or(0.0),
+                    st.coverage(1).unwrap_or(0.0),
+                    st.empty_fraction(),
+                    tof_hz,
+                    co2_lh,
+                ))
+            },
+        )
         .map_err(|err| err.to_string())?;
         let (theta_co, theta_o, theta_empty, tof_hz, co2_events) = traj.values[0].clone()?;
         Ok::<_, String>(ReplicaOutcome {
