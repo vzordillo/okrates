@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="460.8pt" height="273.6pt" viewBox="0 0 460.8 273.6" version="1.1">
+ <rect x="0" y="0" width="460.8" height="273.6" fill="none"/>
+ <line x1="48.50" y1="226.00" x2="52.00" y2="226.00" stroke="#787880" stroke-width="0.8" fill="none"/>
+ <text x="45.50" y="229.50" fill="#787880" font-size="10.0" font-family="'DejaVu Sans', 'Bitstream Vera Sans', Arial, Helvetica, sans-serif" text-anchor="end">0</text>
+ <line x1="52.00" y1="176.59" x2="444.00" y2="176.59" stroke="#787880" stroke-width="0.55" fill="none" stroke-dasharray="3,3" stroke-opacity="0.28"/>
+ <line x1="48.50" y1="176.59" x2="52.00" y2="176.59" stroke="#787880" stroke-width="0.8" fill="none"/>
+ <text x="45.50" y="180.09" fill="#787880" font-size="10.0" font-family="'DejaVu Sans', 'Bitstream Vera Sans', Arial, Helvetica, sans-serif" text-anchor="end">20</text>
+ <line x1="52.00" y1="127.18" x2="444.00" y2="127.18" stroke="#787880" stroke-width="0.55" fill="none" stroke-dasharray="3,3" stroke-opacity="0.28"/>
+ <line x1="48.50" y1="127.18" x2="52.00" y2="127.18" stroke="#787880" stroke-width="0.8" fill="none"/>
+ <text x="45.50" y="130.68" fill="#787880" font-size="10.0" font-family="'DejaVu Sans', 'Bitstream Vera Sans', Arial, Helvetica, sans-serif" text-anchor="end">40</text>
+ <line x1="52.00" y1="77.76" x2="444.00" y2="77.76" stroke="#787880" stroke-width="0.55" fill="none" stroke-dasharray="3,3" stroke-opacity="0.28"/>
+ <line x1="48.50" y1="77.76" x2="52.00" y2="77.76" stroke="#787880" stroke-width="0.8" fill="none"/>
+ <text x="45.50" y="81.26" fill="#787880" font-size="10.0" font-family="'DejaVu Sans', 'Bitstream Vera Sans', Arial, Helvetica, sans-serif" text-anchor="end">60</text>
+ <line x1="52.00" y1="28.35" x2="444.00" y2="28.35" stroke="#787880" stroke-width="0.55" fill="none" stroke-dasharray="3,3" stroke-opacity="0.28"/>
+ <line x1="48.50" y1="28.35" x2="52.00" y2="28.35" stroke="#787880" stroke-width="0.8" fill="none"/>
+ <text x="45.50" y="31.85" fill="#787880" font-size="10.0" font-family="'DejaVu Sans', 'Bitstream Vera Sans', Arial, Helvetica, sans-serif" text-anchor="end">80</text>
+ <line x1="52.00" y1="226.00" x2="52.00" y2="229.50" stroke="#787880" stroke-width="0.8" fill="none"/>
+ <text x="52.00" y="241.00" fill="#787880" font-size="10.0" font-family="'DejaVu Sans', 'Bitstream Vera Sans', Arial, Helvetica, sans-serif" text-anchor="middle">0</text>
+ <line x1="117.33" y1="226.00" x2="117.33" y2="229.50" stroke="#787880" stroke-width="0.8" fill="none"/>
+ <text x="117.33" y="241.00" fill="#787880" font-size="10.0" font-family="'DejaVu Sans', 'Bitstream Vera Sans', Arial, Helvetica, sans-serif" text-anchor="middle">5</text>
+ <line x1="182.67" y1="226.00" x2="182.67" y2="229.50" stroke="#787880" stroke-width="0.8" fill="none"/>
+ <text x="182.67" y="241.00" fill="#787880" font-size="10.0" font-family="'DejaVu Sans', 'Bitstream Vera Sans', Arial, Helvetica, sans-serif" text-anchor="middle">10</text>
+ <line x1="248.00" y1="226.00" x2="248.00" y2="229.50" stroke="#787880" stroke-width="0.8" fill="none"/>
+ <text x="248.00" y="241.00" fill="#787880" font-size="10.0" font-family="'DejaVu Sans', 'Bitstream Vera Sans', Arial, Helvetica, sans-serif" text-anchor="middle">15</text>
+ <line x1="313.33" y1="226.00" x2="313.33" y2="229.50" stroke="#787880" stroke-width="0.8" fill="none"/>
+ <text x="313.33" y="241.00" fill="#787880" font-size="10.0" font-family="'DejaVu Sans', 'Bitstream Vera Sans', Arial, Helvetica, sans-serif" text-anchor="middle">20</text>
+ <line x1="378.67" y1="226.00" x2="378.67" y2="229.50" stroke="#787880" stroke-width="0.8" fill="none"/>
+ <text x="378.67" y="241.00" fill="#787880" font-size="10.0" font-family="'DejaVu Sans', 'Bitstream Vera Sans', Arial, Helvetica, sans-serif" text-anchor="middle">25</text>
+ <line x1="444.00" y1="226.00" x2="444.00" y2="229.50" stroke="#787880" stroke-width="0.8" fill="none"/>
+ <text x="444.00" y="241.00" fill="#787880" font-size="10.0" font-family="'DejaVu Sans', 'Bitstream Vera Sans', Arial, Helvetica, sans-serif" text-anchor="middle">30</text>
+ <polyline points="52.00,28.35 58.53,52.67 65.07,63.21 78.13,74.95 91.20,85.25 104.27,95.44 130.40,113.55 156.53,130.84 182.67,148.06 208.80,161.96 248.00,179.75 287.20,192.80 339.47,205.23 391.73,213.34 444.00,218.51" fill="none" stroke="#2a78d6" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>
+ <circle cx="52.00" cy="28.35" r="2.2" fill="#2a78d6" stroke="#2a78d6" stroke-width="0.9"/>
+ <circle cx="58.53" cy="52.67" r="2.2" fill="#2a78d6" stroke="#2a78d6" stroke-width="0.9"/>
+ <circle cx="65.07" cy="63.21" r="2.2" fill="#2a78d6" stroke="#2a78d6" stroke-width="0.9"/>
+ <circle cx="78.13" cy="74.95" r="2.2" fill="#2a78d6" stroke="#2a78d6" stroke-width="0.9"/>
+ <circle cx="91.20" cy="85.25" r="2.2" fill="#2a78d6" stroke="#2a78d6" stroke-width="0.9"/>
+ <circle cx="104.27" cy="95.44" r="2.2" fill="#2a78d6" stroke="#2a78d6" stroke-width="0.9"/>
+ <circle cx="130.40" cy="113.55" r="2.2" fill="#2a78d6" stroke="#2a78d6" stroke-width="0.9"/>
+ <circle cx="156.53" cy="130.84" r="2.2" fill="#2a78d6" stroke="#2a78d6" stroke-width="0.9"/>
+ <circle cx="182.67" cy="148.06" r="2.2" fill="#2a78d6" stroke="#2a78d6" stroke-width="0.9"/>
+ <circle cx="208.80" cy="161.96" r="2.2" fill="#2a78d6" stroke="#2a78d6" stroke-width="0.9"/>
+ <circle cx="248.00" cy="179.75" r="2.2" fill="#2a78d6" stroke="#2a78d6" stroke-width="0.9"/>
+ <circle cx="287.20" cy="192.80" r="2.2" fill="#2a78d6" stroke="#2a78d6" stroke-width="0.9"/>
+ <circle cx="339.47" cy="205.23" r="2.2" fill="#2a78d6" stroke="#2a78d6" stroke-width="0.9"/>
+ <circle cx="391.73" cy="213.34" r="2.2" fill="#2a78d6" stroke="#2a78d6" stroke-width="0.9"/>
+ <circle cx="444.00" cy="218.51" r="2.2" fill="#2a78d6" stroke="#2a78d6" stroke-width="0.9"/>
+ <polyline points="52.00,226.00 58.53,223.61 65.07,219.44 78.13,207.70 91.20,197.43 104.27,186.12 130.40,164.51 156.53,145.94 182.67,127.64 208.80,111.04 248.00,90.27 287.20,73.44 339.47,57.65 391.73,46.46 444.00,39.32" fill="none" stroke="#2a9d7c" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>
+ <rect x="49.90" y="223.90" width="4.20" height="4.20" fill="#2a9d7c" stroke="#2a9d7c" stroke-width="0.8"/>
+ <rect x="56.43" y="221.51" width="4.20" height="4.20" fill="#2a9d7c" stroke="#2a9d7c" stroke-width="0.8"/>
+ <rect x="62.97" y="217.34" width="4.20" height="4.20" fill="#2a9d7c" stroke="#2a9d7c" stroke-width="0.8"/>
+ <rect x="76.03" y="205.60" width="4.20" height="4.20" fill="#2a9d7c" stroke="#2a9d7c" stroke-width="0.8"/>
+ <rect x="89.10" y="195.33" width="4.20" height="4.20" fill="#2a9d7c" stroke="#2a9d7c" stroke-width="0.8"/>
+ <rect x="102.17" y="184.02" width="4.20" height="4.20" fill="#2a9d7c" stroke="#2a9d7c" stroke-width="0.8"/>
+ <rect x="128.30" y="162.41" width="4.20" height="4.20" fill="#2a9d7c" stroke="#2a9d7c" stroke-width="0.8"/>
+ <rect x="154.43" y="143.84" width="4.20" height="4.20" fill="#2a9d7c" stroke="#2a9d7c" stroke-width="0.8"/>
+ <rect x="180.57" y="125.54" width="4.20" height="4.20" fill="#2a9d7c" stroke="#2a9d7c" stroke-width="0.8"/>
+ <rect x="206.70" y="108.94" width="4.20" height="4.20" fill="#2a9d7c" stroke="#2a9d7c" stroke-width="0.8"/>
+ <rect x="245.90" y="88.17" width="4.20" height="4.20" fill="#2a9d7c" stroke="#2a9d7c" stroke-width="0.8"/>
+ <rect x="285.10" y="71.34" width="4.20" height="4.20" fill="#2a9d7c" stroke="#2a9d7c" stroke-width="0.8"/>
+ <rect x="337.37" y="55.55" width="4.20" height="4.20" fill="#2a9d7c" stroke="#2a9d7c" stroke-width="0.8"/>
+ <rect x="389.63" y="44.36" width="4.20" height="4.20" fill="#2a9d7c" stroke="#2a9d7c" stroke-width="0.8"/>
+ <rect x="441.90" y="37.22" width="4.20" height="4.20" fill="#2a9d7c" stroke="#2a9d7c" stroke-width="0.8"/>
+ <polyline points="52.00,176.59 58.53,198.51 65.07,204.88 78.13,204.88 91.20,204.92 104.27,203.80 130.40,200.29 156.53,199.02 182.67,197.94 208.80,195.23 248.00,192.26 287.20,188.48 339.47,185.12 391.73,182.03 444.00,180.06" fill="none" stroke="#787880" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>
+ <polygon points="52.00,173.99 54.60,176.59 52.00,179.19 49.40,176.59" fill="#787880" stroke="#787880" stroke-width="0.8"/>
+ <polygon points="58.53,195.91 61.13,198.51 58.53,201.11 55.93,198.51" fill="#787880" stroke="#787880" stroke-width="0.8"/>
+ <polygon points="65.07,202.28 67.67,204.88 65.07,207.48 62.47,204.88" fill="#787880" stroke="#787880" stroke-width="0.8"/>
+ <polygon points="78.13,202.28 80.73,204.88 78.13,207.48 75.53,204.88" fill="#787880" stroke="#787880" stroke-width="0.8"/>
+ <polygon points="91.20,202.32 93.80,204.92 91.20,207.52 88.60,204.92" fill="#787880" stroke="#787880" stroke-width="0.8"/>
+ <polygon points="104.27,201.20 106.87,203.80 104.27,206.40 101.67,203.80" fill="#787880" stroke="#787880" stroke-width="0.8"/>
+ <polygon points="130.40,197.69 133.00,200.29 130.40,202.89 127.80,200.29" fill="#787880" stroke="#787880" stroke-width="0.8"/>
+ <polygon points="156.53,196.42 159.13,199.02 156.53,201.62 153.93,199.02" fill="#787880" stroke="#787880" stroke-width="0.8"/>
+ <polygon points="182.67,195.34 185.27,197.94 182.67,200.54 180.07,197.94" fill="#787880" stroke="#787880" stroke-width="0.8"/>
+ <polygon points="208.80,192.63 211.40,195.23 208.80,197.83 206.20,195.23" fill="#787880" stroke="#787880" stroke-width="0.8"/>
+ <polygon points="248.00,189.66 250.60,192.26 248.00,194.86 245.40,192.26" fill="#787880" stroke="#787880" stroke-width="0.8"/>
+ <polygon points="287.20,185.88 289.80,188.48 287.20,191.08 284.60,188.48" fill="#787880" stroke="#787880" stroke-width="0.8"/>
+ <polygon points="339.47,182.52 342.07,185.12 339.47,187.72 336.87,185.12" fill="#787880" stroke="#787880" stroke-width="0.8"/>
+ <polygon points="391.73,179.43 394.33,182.03 391.73,184.63 389.13,182.03" fill="#787880" stroke="#787880" stroke-width="0.8"/>
+ <polygon points="444.00,177.46 446.60,180.06 444.00,182.66 441.40,180.06" fill="#787880" stroke="#787880" stroke-width="0.8"/>
+ <polyline points="52.00,226.00 58.53,204.07 65.07,197.70 78.13,197.70 91.20,197.67 104.27,198.78 130.40,202.30 156.53,203.57 182.67,204.65 208.80,207.35 248.00,210.33 287.20,214.11 339.47,217.47 391.73,220.56 444.00,222.53" fill="none" stroke="#d95926" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>
+ <circle cx="52.00" cy="226.00" r="2.2" fill="#d95926" stroke="#d95926" stroke-width="0.9"/>
+ <circle cx="58.53" cy="204.07" r="2.2" fill="#d95926" stroke="#d95926" stroke-width="0.9"/>
+ <circle cx="65.07" cy="197.70" r="2.2" fill="#d95926" stroke="#d95926" stroke-width="0.9"/>
+ <circle cx="78.13" cy="197.70" r="2.2" fill="#d95926" stroke="#d95926" stroke-width="0.9"/>
+ <circle cx="91.20" cy="197.67" r="2.2" fill="#d95926" stroke="#d95926" stroke-width="0.9"/>
+ <circle cx="104.27" cy="198.78" r="2.2" fill="#d95926" stroke="#d95926" stroke-width="0.9"/>
+ <circle cx="130.40" cy="202.30" r="2.2" fill="#d95926" stroke="#d95926" stroke-width="0.9"/>
+ <circle cx="156.53" cy="203.57" r="2.2" fill="#d95926" stroke="#d95926" stroke-width="0.9"/>
+ <circle cx="182.67" cy="204.65" r="2.2" fill="#d95926" stroke="#d95926" stroke-width="0.9"/>
+ <circle cx="208.80" cy="207.35" r="2.2" fill="#d95926" stroke="#d95926" stroke-width="0.9"/>
+ <circle cx="248.00" cy="210.33" r="2.2" fill="#d95926" stroke="#d95926" stroke-width="0.9"/>
+ <circle cx="287.20" cy="214.11" r="2.2" fill="#d95926" stroke="#d95926" stroke-width="0.9"/>
+ <circle cx="339.47" cy="217.47" r="2.2" fill="#d95926" stroke="#d95926" stroke-width="0.9"/>
+ <circle cx="391.73" cy="220.56" r="2.2" fill="#d95926" stroke="#d95926" stroke-width="0.9"/>
+ <circle cx="444.00" cy="222.53" r="2.2" fill="#d95926" stroke="#d95926" stroke-width="0.9"/>
+ <text x="424.40" y="62.94" fill="#2a9d7c" font-size="9.8" font-family="'DejaVu Sans', 'Bitstream Vera Sans', Arial, Helvetica, sans-serif" text-anchor="end">Product P</text>
+ <text x="424.40" y="167.94" fill="#787880" font-size="9.8" font-family="'DejaVu Sans', 'Bitstream Vera Sans', Arial, Helvetica, sans-serif" text-anchor="end">Free E</text>
+ <text x="352.53" y="197.59" fill="#2a78d6" font-size="9.8" font-family="'DejaVu Sans', 'Bitstream Vera Sans', Arial, Helvetica, sans-serif" text-anchor="start">Substrate S</text>
+ <text x="195.73" y="218.09" fill="#d95926" font-size="9.8" font-family="'DejaVu Sans', 'Bitstream Vera Sans', Arial, Helvetica, sans-serif" text-anchor="start">Complex ES</text>
+ <line x1="52.00" y1="16.00" x2="52.00" y2="226.00" stroke="#787880" stroke-width="0.9" fill="none"/>
+ <line x1="52.00" y1="226.00" x2="444.00" y2="226.00" stroke="#787880" stroke-width="0.9" fill="none"/>
+ <text x="248.00" y="260.00" fill="#787880" font-size="10.5" font-family="'DejaVu Sans', 'Bitstream Vera Sans', Arial, Helvetica, sans-serif" text-anchor="middle">time t (arbitrary units)</text>
+ <text transform="translate(15.00,121.00) rotate(-90)" x="0" y="0" fill="#787880" font-size="10.5" font-family="'DejaVu Sans', 'Bitstream Vera Sans', Arial, Helvetica, sans-serif" text-anchor="middle">mean molecule count (64 runs)</text>
+</svg>
