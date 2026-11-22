@@ -45,22 +45,22 @@
  <circle cx="339.47" cy="205.23" r="2.2" fill="#2a78d6" stroke="#2a78d6" stroke-width="0.9"/>
  <circle cx="391.73" cy="213.34" r="2.2" fill="#2a78d6" stroke="#2a78d6" stroke-width="0.9"/>
  <circle cx="444.00" cy="218.51" r="2.2" fill="#2a78d6" stroke="#2a78d6" stroke-width="0.9"/>
- <polyline points="52.00,226.00 58.53,223.61 65.07,219.44 78.13,207.70 91.20,197.43 104.27,186.12 130.40,164.51 156.53,145.94 182.67,127.64 208.80,111.04 248.00,90.27 287.20,73.44 339.47,57.65 391.73,46.46 444.00,39.32" fill="none" stroke="#2a9d7c" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>
- <rect x="49.90" y="223.90" width="4.20" height="4.20" fill="#2a9d7c" stroke="#2a9d7c" stroke-width="0.8"/>
- <rect x="56.43" y="221.51" width="4.20" height="4.20" fill="#2a9d7c" stroke="#2a9d7c" stroke-width="0.8"/>
- <rect x="62.97" y="217.34" width="4.20" height="4.20" fill="#2a9d7c" stroke="#2a9d7c" stroke-width="0.8"/>
- <rect x="76.03" y="205.60" width="4.20" height="4.20" fill="#2a9d7c" stroke="#2a9d7c" stroke-width="0.8"/>
- <rect x="89.10" y="195.33" width="4.20" height="4.20" fill="#2a9d7c" stroke="#2a9d7c" stroke-width="0.8"/>
- <rect x="102.17" y="184.02" width="4.20" height="4.20" fill="#2a9d7c" stroke="#2a9d7c" stroke-width="0.8"/>
- <rect x="128.30" y="162.41" width="4.20" height="4.20" fill="#2a9d7c" stroke="#2a9d7c" stroke-width="0.8"/>
- <rect x="154.43" y="143.84" width="4.20" height="4.20" fill="#2a9d7c" stroke="#2a9d7c" stroke-width="0.8"/>
- <rect x="180.57" y="125.54" width="4.20" height="4.20" fill="#2a9d7c" stroke="#2a9d7c" stroke-width="0.8"/>
- <rect x="206.70" y="108.94" width="4.20" height="4.20" fill="#2a9d7c" stroke="#2a9d7c" stroke-width="0.8"/>
- <rect x="245.90" y="88.17" width="4.20" height="4.20" fill="#2a9d7c" stroke="#2a9d7c" stroke-width="0.8"/>
- <rect x="285.10" y="71.34" width="4.20" height="4.20" fill="#2a9d7c" stroke="#2a9d7c" stroke-width="0.8"/>
- <rect x="337.37" y="55.55" width="4.20" height="4.20" fill="#2a9d7c" stroke="#2a9d7c" stroke-width="0.8"/>
- <rect x="389.63" y="44.36" width="4.20" height="4.20" fill="#2a9d7c" stroke="#2a9d7c" stroke-width="0.8"/>
- <rect x="441.90" y="37.22" width="4.20" height="4.20" fill="#2a9d7c" stroke="#2a9d7c" stroke-width="0.8"/>
+ <polyline points="52.00,226.00 58.53,223.61 65.07,219.44 78.13,207.70 91.20,197.43 104.27,186.12 130.40,164.51 156.53,145.94 182.67,127.64 208.80,111.04 248.00,90.27 287.20,73.44 339.47,57.65 391.73,46.46 444.00,39.32" fill="none" stroke="#1f8c6d" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>
+ <rect x="49.90" y="223.90" width="4.20" height="4.20" fill="#1f8c6d" stroke="#1f8c6d" stroke-width="0.8"/>
+ <rect x="56.43" y="221.51" width="4.20" height="4.20" fill="#1f8c6d" stroke="#1f8c6d" stroke-width="0.8"/>
+ <rect x="62.97" y="217.34" width="4.20" height="4.20" fill="#1f8c6d" stroke="#1f8c6d" stroke-width="0.8"/>
+ <rect x="76.03" y="205.60" width="4.20" height="4.20" fill="#1f8c6d" stroke="#1f8c6d" stroke-width="0.8"/>
+ <rect x="89.10" y="195.33" width="4.20" height="4.20" fill="#1f8c6d" stroke="#1f8c6d" stroke-width="0.8"/>
+ <rect x="102.17" y="184.02" width="4.20" height="4.20" fill="#1f8c6d" stroke="#1f8c6d" stroke-width="0.8"/>
+ <rect x="128.30" y="162.41" width="4.20" height="4.20" fill="#1f8c6d" stroke="#1f8c6d" stroke-width="0.8"/>
+ <rect x="154.43" y="143.84" width="4.20" height="4.20" fill="#1f8c6d" stroke="#1f8c6d" stroke-width="0.8"/>
+ <rect x="180.57" y="125.54" width="4.20" height="4.20" fill="#1f8c6d" stroke="#1f8c6d" stroke-width="0.8"/>
+ <rect x="206.70" y="108.94" width="4.20" height="4.20" fill="#1f8c6d" stroke="#1f8c6d" stroke-width="0.8"/>
+ <rect x="245.90" y="88.17" width="4.20" height="4.20" fill="#1f8c6d" stroke="#1f8c6d" stroke-width="0.8"/>
+ <rect x="285.10" y="71.34" width="4.20" height="4.20" fill="#1f8c6d" stroke="#1f8c6d" stroke-width="0.8"/>
+ <rect x="337.37" y="55.55" width="4.20" height="4.20" fill="#1f8c6d" stroke="#1f8c6d" stroke-width="0.8"/>
+ <rect x="389.63" y="44.36" width="4.20" height="4.20" fill="#1f8c6d" stroke="#1f8c6d" stroke-width="0.8"/>
+ <rect x="441.90" y="37.22" width="4.20" height="4.20" fill="#1f8c6d" stroke="#1f8c6d" stroke-width="0.8"/>
  <polyline points="52.00,176.59 58.53,198.51 65.07,204.88 78.13,204.88 91.20,204.92 104.27,203.80 130.40,200.29 156.53,199.02 182.67,197.94 208.80,195.23 248.00,192.26 287.20,188.48 339.47,185.12 391.73,182.03 444.00,180.06" fill="none" stroke="#787880" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>
  <polygon points="52.00,173.99 54.60,176.59 52.00,179.19 49.40,176.59" fill="#787880" stroke="#787880" stroke-width="0.8"/>
  <polygon points="58.53,195.91 61.13,198.51 58.53,201.11 55.93,198.51" fill="#787880" stroke="#787880" stroke-width="0.8"/>
@@ -93,12 +93,12 @@
  <circle cx="339.47" cy="217.47" r="2.2" fill="#d95926" stroke="#d95926" stroke-width="0.9"/>
  <circle cx="391.73" cy="220.56" r="2.2" fill="#d95926" stroke="#d95926" stroke-width="0.9"/>
  <circle cx="444.00" cy="222.53" r="2.2" fill="#d95926" stroke="#d95926" stroke-width="0.9"/>
- <text x="424.40" y="62.94" fill="#2a9d7c" font-size="9.8" font-family="'DejaVu Sans', 'Bitstream Vera Sans', Arial, Helvetica, sans-serif" text-anchor="end">Product P</text>
- <text x="424.40" y="167.94" fill="#787880" font-size="9.8" font-family="'DejaVu Sans', 'Bitstream Vera Sans', Arial, Helvetica, sans-serif" text-anchor="end">Free E</text>
- <text x="352.53" y="197.59" fill="#2a78d6" font-size="9.8" font-family="'DejaVu Sans', 'Bitstream Vera Sans', Arial, Helvetica, sans-serif" text-anchor="start">Substrate S</text>
- <text x="195.73" y="218.09" fill="#d95926" font-size="9.8" font-family="'DejaVu Sans', 'Bitstream Vera Sans', Arial, Helvetica, sans-serif" text-anchor="start">Complex ES</text>
+ <text x="424.40" y="62.94" fill="#1f8c6d" font-size="10.5" font-family="'DejaVu Sans', 'Bitstream Vera Sans', Arial, Helvetica, sans-serif" text-anchor="end">Product P</text>
+ <text x="424.40" y="167.94" fill="#787880" font-size="10.5" font-family="'DejaVu Sans', 'Bitstream Vera Sans', Arial, Helvetica, sans-serif" text-anchor="end">Free E</text>
+ <text x="352.53" y="197.59" fill="#2a78d6" font-size="10.5" font-family="'DejaVu Sans', 'Bitstream Vera Sans', Arial, Helvetica, sans-serif" text-anchor="start">Substrate S</text>
+ <text x="112.00" y="219.50" fill="#d95926" font-size="10.5" font-family="'DejaVu Sans', 'Bitstream Vera Sans', Arial, Helvetica, sans-serif" text-anchor="start">Complex ES</text>
  <line x1="52.00" y1="16.00" x2="52.00" y2="226.00" stroke="#787880" stroke-width="0.9" fill="none"/>
  <line x1="52.00" y1="226.00" x2="444.00" y2="226.00" stroke="#787880" stroke-width="0.9" fill="none"/>
- <text x="248.00" y="260.00" fill="#787880" font-size="10.5" font-family="'DejaVu Sans', 'Bitstream Vera Sans', Arial, Helvetica, sans-serif" text-anchor="middle">time t (arbitrary units)</text>
- <text transform="translate(15.00,121.00) rotate(-90)" x="0" y="0" fill="#787880" font-size="10.5" font-family="'DejaVu Sans', 'Bitstream Vera Sans', Arial, Helvetica, sans-serif" text-anchor="middle">mean molecule count (64 runs)</text>
+ <text x="248.00" y="260.00" fill="#787880" font-size="11.0" font-family="'DejaVu Sans', 'Bitstream Vera Sans', Arial, Helvetica, sans-serif" text-anchor="middle">time t (arbitrary units)</text>
+ <text transform="translate(15.00,121.00) rotate(-90)" x="0" y="0" fill="#787880" font-size="11.0" font-family="'DejaVu Sans', 'Bitstream Vera Sans', Arial, Helvetica, sans-serif" text-anchor="middle">mean molecule count (64 runs)</text>
 </svg>
