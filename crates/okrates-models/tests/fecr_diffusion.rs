@@ -395,3 +395,71 @@ fn transport_validates_extreme_lattice_parameters_allocations_and_slope_scales()
     assert!(ols_slope(&[5.0, 5.0], &[1.0, 2.0]).is_nan());
     assert!(origin_slope(&[0.0, 0.0], &[0.0, 0.0]).is_nan());
 }
+
+#[test]
+fn slope_estimators_recover_representable_ratios_across_extreme_regimes() {
+    use okrates_models::fecr_diffusion::ols_slope;
+
+    // 1. Subnormal denominator (`1.4e-319`) and underflowed `t * v == 0.0` recover `1e-10`.
+    let sub_t = [1.0e-160, 2.0e-160, 3.0e-160];
+    let sub_v = [1.0e-170, 2.0e-170, 3.0e-170];
+    assert!(
+        ((origin_slope(&sub_t, &sub_v) - 1.0e-10) / 1.0e-10).abs() <= 1e-12,
+        "origin_slope got {}",
+        origin_slope(&sub_t, &sub_v)
+    );
+    assert!(
+        ((ols_slope(&sub_t, &sub_v) - 1.0e-10) / 1.0e-10).abs() <= 1e-12,
+        "ols_slope got {}",
+        ols_slope(&sub_t, &sub_v)
+    );
+
+    // Normal `den` (`1.4e-279 >= 1e-290`) with underflowed `t * v == 0.0` also recovers `1e-50`.
+    let norm_t = [1.0e-140, 2.0e-140, 3.0e-140];
+    let tiny_v = [1.0e-190, 2.0e-190, 3.0e-190];
+    assert!(((origin_slope(&norm_t, &tiny_v) - 1.0e-50) / 1.0e-50).abs() <= 1e-12);
+    assert!(((ols_slope(&norm_t, &tiny_v) - 1.0e-50) / 1.0e-50).abs() <= 1e-12);
+
+    // 2. Opposite-sign `[-1e308, 1e308]` on `[0.0, 1e200]` avoids intermediate `+inf` (`2e108`).
+    let t_200 = [0.0, 1.0e200];
+    let v_opp = [-1.0e308, 1.0e308];
+    assert!(
+        ((ols_slope(&t_200, &v_opp) - 2.0e108) / 2.0e108).abs() <= 1e-12,
+        "ols_slope got {}",
+        ols_slope(&t_200, &v_opp)
+    );
+    assert!(
+        ((origin_slope(&t_200, &v_opp) - 1.0e108) / 1.0e108).abs() <= 1e-12,
+        "origin_slope got {}",
+        origin_slope(&t_200, &v_opp)
+    );
+
+    // 3. Large-offset 1-ULP step `[1e308, 1.0000000000000002e308]` on `[0.0, 1e200]` preserves centering.
+    let v_ulp = [1.0e308, 1.000_000_000_000_000_2e308];
+    let expected_92 = (v_ulp[1] - v_ulp[0]) / 1.0e200;
+    assert!(
+        ((ols_slope(&t_200, &v_ulp) - expected_92) / expected_92).abs() <= 1e-12,
+        "ols_slope got {}, expected {expected_92}",
+        ols_slope(&t_200, &v_ulp)
+    );
+
+    // 4. Large-offset 1-ULP step on `[0.0, 1e308]` avoids intermediate `(raw / t_scale) == 0.0` underflow.
+    let t_308 = [0.0, 1.0e308];
+    let expected_m16 = (v_ulp[1] - v_ulp[0]) / 1.0e308;
+    assert!(
+        ((ols_slope(&t_308, &v_ulp) - expected_m16) / expected_m16).abs() <= 1e-12,
+        "ols_slope got {}, expected {expected_m16}",
+        ols_slope(&t_308, &v_ulp)
+    );
+    assert!(
+        ((origin_slope(&t_308, &[0.0, v_ulp[1] - v_ulp[0]]) - expected_m16) / expected_m16).abs()
+            <= 1e-12
+    );
+    assert!(
+        ((origin_slope(&[1.0e292, 1.0e308], &[1.0e308, 0.0]) - 1.0e-16) / 1.0e-16).abs() <= 1e-12
+    );
+    let sym_t = [0.0, -1.0e308, -1.0e290, 1.0e290, 1.0e308];
+    let sym_v = [0.0, 0.0, -1.0e308, 1.0e308, 0.0];
+    assert!(((ols_slope(&sym_t, &sym_v) - 1.0e-18) / 1.0e-18).abs() <= 1e-12);
+    assert!((ols_slope(&t_308, &v_opp) - 2.0).abs() <= 1e-12);
+}

@@ -768,4 +768,43 @@ fn chi2_u128_sum_and_mat_exp_per_row_scaling() {
         vec![0.0, d, 0.0],
     ]);
     assert_eq!(exp_m[2][2], 1.0);
+
+    // Closed 3x3 zero-sum block at `a = 2^970` paired with a 4th non-zero-sum row `[0, 0, 2^-53, 0]`
+    // must reanchor the closed block (avoiding squaring blow-up to `NaN`) without altering row 3.
+    let a = 2.0_f64.powi(970);
+    let block_4x4 = mat_exp(&[
+        vec![-2.0 * a, a, a, 0.0],
+        vec![a, -2.0 * a, a, 0.0],
+        vec![a, a, -2.0 * a, 0.0],
+        vec![0.0, 0.0, d, 0.0],
+    ]);
+    for (i, row) in block_4x4.iter().enumerate().take(3) {
+        for (j, &val) in row.iter().enumerate().take(3) {
+            assert!(
+                (val - 1.0 / 3.0).abs() < 1e-14,
+                "block_4x4[{i}][{j}] = {val}"
+            );
+        }
+        assert_eq!(row[3], 0.0);
+    }
+    assert_eq!(block_4x4[3][3], 1.0);
+    for (j, &val) in block_4x4[3].iter().enumerate().take(3) {
+        assert!(
+            val.is_finite() && (val - d / 3.0).abs() < 1e-29,
+            "col {j}: {val}"
+        );
+    }
+
+    // Open zero-sum row reaching a non-zero-sum row (`m[0][2] != 0`) must NOT be reanchored to sum 1.
+    let open_reach = mat_exp(&[
+        vec![-1.0, 0.5, 0.5],
+        vec![0.0, 0.0, 0.0],
+        vec![0.0, 0.0, 2.0],
+    ]);
+    let expected_row0_sum = 0.5 + (-1.0_f64).exp() / 3.0 + 2.0_f64.exp() / 6.0;
+    let got_row0_sum: f64 = open_reach[0].iter().sum();
+    assert!(
+        (got_row0_sum - expected_row0_sum).abs() < 1e-14,
+        "got {got_row0_sum}, expected {expected_row0_sum}"
+    );
 }

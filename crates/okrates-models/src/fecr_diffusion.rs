@@ -261,6 +261,61 @@ pub fn sample_run<E: Energetics>(
     Ok((traj.times, traj.values, traj.fired_steps))
 }
 
+fn frexp_f64(x: f64) -> (f64, i32) {
+    const EXP_MASK: u64 = 0x7ff_u64 << 52;
+    const HALF_EXP: u64 = 1022_u64 << 52;
+    const TWO_POW_54: f64 = (1_u64 << 54) as f64;
+
+    if x == 0.0 || !x.is_finite() {
+        return (x, 0);
+    }
+    let bits = x.to_bits();
+    let biased = ((bits >> 52) & 0x7ff) as i32;
+    if biased == 0 {
+        let norm_bits = (x * TWO_POW_54).to_bits();
+        let norm_biased = ((norm_bits >> 52) & 0x7ff) as i32;
+        let mant = f64::from_bits((norm_bits & !EXP_MASK) | HALF_EXP);
+        (mant, norm_biased - 1022 - 54)
+    } else {
+        let mant = f64::from_bits((bits & !EXP_MASK) | HALF_EXP);
+        (mant, biased - 1022)
+    }
+}
+
+fn ldexp_f64(x: f64, exp: i32) -> f64 {
+    const EXP_MASK: u64 = 0x7ff_u64 << 52;
+
+    if x == 0.0 || !x.is_finite() {
+        return x;
+    }
+    let (m, e_x) = frexp_f64(x);
+    let total_exp = e_x.saturating_add(exp);
+    if total_exp > 1024 {
+        return f64::INFINITY.copysign(m);
+    }
+    if total_exp < -1074 {
+        return 0.0_f64.copysign(m);
+    }
+    if total_exp >= -1021 {
+        let biased = (total_exp + 1022) as u64;
+        f64::from_bits((m.to_bits() & !EXP_MASK) | (biased << 52))
+    } else {
+        let biased = (total_exp + 54 + 1022) as u64;
+        let shifted = f64::from_bits((m.to_bits() & !EXP_MASK) | (biased << 52));
+        shifted * f64::from_bits(969_u64 << 52)
+    }
+}
+
+fn scale_slope_ratio(raw_slope: f64, v_scale: f64, t_scale: f64) -> f64 {
+    if raw_slope == 0.0 || !raw_slope.is_finite() {
+        return raw_slope;
+    }
+    let (m_s, e_s) = frexp_f64(raw_slope);
+    let (m_v, e_v) = frexp_f64(v_scale);
+    let (m_t, e_t) = frexp_f64(t_scale);
+    ldexp_f64((m_s * m_v) / m_t, e_s + e_v - e_t)
+}
+
 /// Through-origin slope `Sum(t_i v_i) / Sum(t_i^2)` (`NaN` on empty or mismatched slices).
 pub fn origin_slope(times: &[f64], values: &[f64]) -> f64 {
     if times.is_empty() || times.len() != values.len() {
@@ -268,48 +323,40 @@ pub fn origin_slope(times: &[f64], values: &[f64]) -> f64 {
     }
     let num: f64 = times.iter().zip(values).map(|(t, v)| t * v).sum();
     let den: f64 = times.iter().map(|t| t * t).sum();
-    if num.is_finite() && den.is_finite() && den != 0.0 {
+    if num.is_finite()
+        && den.is_finite()
+        && den >= 1e-290
+        && (num.abs() >= 1e-290 || values.iter().all(|&v| v == 0.0))
+    {
         return num / den;
     }
     if times.iter().any(|t| !t.is_finite()) || values.iter().any(|v| !v.is_finite()) {
         return f64::NAN;
     }
-    let t_max = times.iter().fold(0.0_f64, |acc, &t| acc.max(t.abs()));
-    if t_max == 0.0 {
+    let t_scale = times.iter().fold(0.0_f64, |acc, &t| acc.max(t.abs()));
+    if t_scale == 0.0 {
         return f64::NAN;
     }
-    let den_s: f64 = times
+    let den_u: f64 = times
         .iter()
         .map(|&t| {
-            let u = t / t_max;
+            let u = t / t_scale;
             u * u
         })
         .sum();
-    if den_s == 0.0 || !den_s.is_finite() {
+    if den_u == 0.0 || !den_u.is_finite() {
         return f64::NAN;
     }
-    let num_s: f64 = times
-        .iter()
-        .zip(values)
-        .map(|(&t, &v)| (t / t_max) * v)
-        .sum();
-    if num_s.is_finite() {
-        return (num_s / den_s) / t_max;
-    }
-    let v_max = values.iter().fold(0.0_f64, |acc, &v| acc.max(v.abs()));
-    if v_max == 0.0 {
+    let v_scale = values.iter().fold(0.0_f64, |acc, &v| acc.max(v.abs()));
+    if v_scale == 0.0 {
         return 0.0;
     }
-    let num_sv: f64 = times
+    let num_uw: f64 = times
         .iter()
         .zip(values)
-        .map(|(&t, &v)| (t / t_max) * (v / v_max))
+        .map(|(&t, &v)| (t / t_scale) * (v / v_scale))
         .sum();
-    if t_max >= 1.0 {
-        ((num_sv / den_s) / t_max) * v_max
-    } else {
-        ((num_sv / den_s) * v_max) / t_max
-    }
+    scale_slope_ratio(num_uw / den_u, v_scale, t_scale)
 }
 
 /// Ordinary least-squares slope with free intercept (`NaN` if `< 2` points or mismatched slices).
@@ -327,7 +374,11 @@ pub fn ols_slope(times: &[f64], values: &[f64]) -> f64 {
         .map(|(&t, &v)| ((t - t0) - mean_dt) * (v - mean_v))
         .sum();
     let den: f64 = times.iter().map(|&t| ((t - t0) - mean_dt).powi(2)).sum();
-    if num.is_finite() && den.is_finite() && den != 0.0 {
+    if num.is_finite()
+        && den.is_finite()
+        && den >= 1e-290
+        && (num.abs() >= 1e-290 || values.iter().all(|&v| v == values[0]))
+    {
         return num / den;
     }
     if times.iter().any(|t| !t.is_finite()) || values.iter().any(|v| !v.is_finite()) {
@@ -353,32 +404,32 @@ pub fn ols_slope(times: &[f64], values: &[f64]) -> f64 {
     if den_u == 0.0 || !den_u.is_finite() {
         return f64::NAN;
     }
-    if mean_v.is_finite() {
-        let num_u: f64 = u
-            .iter()
-            .zip(values)
-            .map(|(&ui, &v)| (ui - mean_u) * (v - mean_v))
-            .sum();
-        if num_u.is_finite() {
-            return (num_u / den_u) / t_scale;
-        }
-    }
-    let v_max = values.iter().fold(0.0_f64, |acc, &v| acc.max(v.abs()));
-    if v_max == 0.0 {
+    let v0 = values[0];
+    let dv_max = values
+        .iter()
+        .fold(0.0_f64, |acc, &v| acc.max((v - v0).abs()));
+    if dv_max == 0.0 {
         return 0.0;
     }
-    let w: Vec<f64> = values.iter().map(|&v| v / v_max).collect();
+    let (v_scale, w): (f64, Vec<f64>) = if dv_max.is_finite() {
+        (dv_max, values.iter().map(|&v| (v - v0) / dv_max).collect())
+    } else {
+        let v_max = values.iter().fold(0.0_f64, |acc, &v| acc.max(v.abs()));
+        (
+            v_max,
+            values.iter().map(|&v| (v / v_max) - (v0 / v_max)).collect(),
+        )
+    };
+    if w.iter().all(|&wi| wi == w[0]) {
+        return 0.0;
+    }
     let mean_w = w.iter().sum::<f64>() / n;
     let num_uw: f64 = u
         .iter()
         .zip(&w)
         .map(|(&ui, &wi)| (ui - mean_u) * (wi - mean_w))
         .sum();
-    if t_scale >= 1.0 {
-        ((num_uw / den_u) / t_scale) * v_max
-    } else {
-        ((num_uw / den_u) * v_max) / t_scale
-    }
+    scale_slope_ratio(num_uw / den_u, v_scale, t_scale)
 }
 
 /// Sample mean and standard error `s / sqrt(n)` with Bessel correction `n - 1`.

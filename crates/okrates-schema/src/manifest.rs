@@ -248,9 +248,16 @@ impl RunManifest {
             ));
         }
         if let Some(est) = &self.estimator {
-            if est.fit_method.trim().is_empty() {
-                return Err(invalid_field("estimator.fit_method", "must be non-empty"));
-            }
+            let min_samples = match est.fit_method.as_str() {
+                "windowed_ols" => 2,
+                "origin_slope" => 1,
+                _ => {
+                    return Err(invalid_field(
+                        "estimator.fit_method",
+                        "must be \"windowed_ols\" or \"origin_slope\"",
+                    ));
+                }
+            };
             if !est.t_equil.is_finite() || est.t_equil < 0.0 {
                 return Err(invalid_field(
                     "estimator.t_equil",
@@ -263,11 +270,6 @@ impl RunManifest {
                     "must be finite and strictly greater than t_equil",
                 ));
             }
-            let min_samples = if est.fit_method == "windowed_ols" {
-                2
-            } else {
-                1
-            };
             if est.sample_count < min_samples {
                 return Err(invalid_field(
                     "estimator.sample_count",

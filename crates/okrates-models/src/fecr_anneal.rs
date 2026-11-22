@@ -66,7 +66,7 @@ pub struct AnnealDiagnostics {
     pub tail_energy_drift_ev: f64,
 }
 
-/// Equilibrated occupancy, per-sweep energy/SRO traces, and summary diagnostics from [`KawasakiAnnealer`].
+/// Final occupancy, per-sweep energy/SRO traces, and summary diagnostics from [`KawasakiAnnealer`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct Anneal {
     pub occupancy: Vec<Species>,

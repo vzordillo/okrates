@@ -446,6 +446,26 @@ fn run_manifest_validate_rejects_invalid_conditions_digests_and_estimator() {
         );
     }
 
+    let mut origin_val = valid_val.clone();
+    origin_val["estimator"]["fit_method"] = serde_json::json!("origin_slope");
+    origin_val["estimator"]["sample_count"] = serde_json::json!(1);
+    assert!(RunManifest::from_json(&origin_val.to_string()).is_ok());
+
+    for bad_method in ["windowed_ols ", " origin_slope", "ols", "", "   "] {
+        let mut bad = valid_val.clone();
+        bad["estimator"]["fit_method"] = serde_json::json!(bad_method);
+        assert!(
+            matches!(
+                RunManifest::from_json(&bad.to_string()),
+                Err(ManifestError::InvalidField {
+                    field: "estimator.fit_method",
+                    ..
+                })
+            ),
+            "accepted invalid fit_method {bad_method:?}"
+        );
+    }
+
     let mut nan_manifest = base;
     nan_manifest.conditions.temperature_k = f64::NAN;
     assert!(matches!(

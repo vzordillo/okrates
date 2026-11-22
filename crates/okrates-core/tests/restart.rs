@@ -231,3 +231,98 @@ fn nonzero_rng_stream_round_trips_across_direct_and_incremental() {
     }
     assert_eq!(inc_resumed.checkpoint(), inc_ref.checkpoint());
 }
+
+#[test]
+fn custom_checkpointable_replacing_or_clearing_buffer_round_trips() {
+    use okrates_core::{Checkpointable, Model};
+    use std::convert::Infallible;
+    use std::error::Error;
+
+    #[derive(Clone)]
+    struct BufferReplacingWalk {
+        rate: f64,
+        pad_len: usize,
+        clear_state: bool,
+    }
+
+    impl Model for BufferReplacingWalk {
+        type State = u64;
+        type Event = u64;
+        type Error = Infallible;
+
+        fn enumerate_events(&self, state: &u64, emit: &mut dyn FnMut(u64, f64)) {
+            emit((state + 1) % 4, self.rate);
+            emit((state + 3) % 4, 0.5 * self.rate);
+        }
+
+        fn apply(&self, state: &mut u64, &next: &u64) -> Result<(), Infallible> {
+            *state = next;
+            Ok(())
+        }
+    }
+
+    impl Checkpointable for BufferReplacingWalk {
+        const MODEL_ID: &'static str = "test.buffer_replacing_walk";
+
+        fn encode_params(&self, out: &mut Vec<u8>) {
+            let mut fresh = vec![0xA5_u8; self.pad_len];
+            fresh.extend_from_slice(&self.rate.to_bits().to_le_bytes());
+            *out = fresh;
+        }
+
+        fn encode_state(&self, state: &u64, out: &mut Vec<u8>) {
+            if self.clear_state {
+                out.clear();
+                out.resize(self.pad_len, 0x5A);
+                out.extend_from_slice(&state.to_le_bytes());
+            } else {
+                let mut fresh = vec![0x5A_u8; self.pad_len];
+                fresh.extend_from_slice(&state.to_le_bytes());
+                *out = fresh;
+            }
+        }
+
+        fn decode_state(&self, bytes: &[u8]) -> Result<u64, Box<dyn Error + Send + Sync>> {
+            if bytes.len() != self.pad_len + 8 || bytes[..self.pad_len].iter().any(|&b| b != 0x5A) {
+                return Err("corrupted state payload".into());
+            }
+            let mut tail = [0_u8; 8];
+            tail.copy_from_slice(&bytes[self.pad_len..]);
+            Ok(u64::from_le_bytes(tail))
+        }
+    }
+
+    // Exercise both short payloads (< header length, previously triggered `assert!`)
+    // and oversized payloads (> header length, previously overwrote header framing).
+    for (pad_len, clear_state) in [(0_usize, false), (0_usize, true), (256_usize, false)] {
+        let model = BufferReplacingWalk {
+            rate: 2.5,
+            pad_len,
+            clear_state,
+        };
+        let mut full = Simulation::new(model.clone(), 0, SEED);
+        for _ in 0..12 {
+            full.step().unwrap();
+        }
+
+        let mut split = Simulation::new(model.clone(), 0, SEED);
+        for _ in 0..5 {
+            split.step().unwrap();
+        }
+        let ckpt = split.checkpoint();
+        assert_eq!(&ckpt[..8], b"OKRCKPT\0");
+
+        let mut resumed = Simulation::resume(model, &ckpt).unwrap();
+        for _ in 0..7 {
+            resumed.step().unwrap();
+        }
+        assert_eq!(resumed.state(), full.state());
+        assert_eq!(resumed.time().to_bits(), full.time().to_bits());
+        assert_eq!(
+            resumed.clock().compensation().to_bits(),
+            full.clock().compensation().to_bits()
+        );
+        assert_eq!(resumed.steps(), full.steps());
+        assert_eq!(resumed.checkpoint(), full.checkpoint());
+    }
+}
