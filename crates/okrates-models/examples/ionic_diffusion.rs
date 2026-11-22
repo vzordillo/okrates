@@ -3,8 +3,8 @@
 //! Usage:
 //! `cargo run --release -p okrates-models --example ionic_diffusion -- --lattice (sc|fcc|square2d) --cells nx ny nz --ions N --rate F --lattice-a M --t-end F --runs R --seed S`.
 //!
-//! Prints `D_tracer`, `D_collective` (`m^2/s`), Haven ratio `H_R = D_tracer / D_collective`,
-//! and verifies direct vs incremental step-by-step parity (`invariants = verified`).
+//! Prints `D_tracer_m2_s`, `D_collective_m2_s`, Haven ratio `H_R = D_tracer / D_collective`,
+//! and verifies lattice site-exclusion invariants (`invariants = verified`).
 
 use std::env;
 use std::process::exit;

@@ -1,4 +1,4 @@
-//! Three-state directed graph random walk on `Simulation`.
+//! Eight-node bidirectional ring random walk on `Simulation`.
 //!
 //! Usage: `cargo run --example random_walk -- [SEED] [STEPS]` (defaults `42 10`).
 //! Prints each fired hop followed by `steps=<N> time=<t>`.

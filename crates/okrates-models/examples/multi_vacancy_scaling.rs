@@ -1,7 +1,8 @@
 //! Scaling benchmark comparing `DirectCatalog` and `SumTreeCatalog` on a `32x32x32` BCC
 //! `MultiVacancyDiffusion` box across `N = 1..4096` vacancies (`M = 8N`).
 //!
-//! Usage: `[MAX_N=...] [STEP_BUDGET=...] cargo run --release -p okrates-models --example multi_vacancy_scaling`.
+//! Usage: `cargo run --release -p okrates-models --example multi_vacancy_scaling`.
+//! Optional environment variables: `MAX_N` (upper limit on `N`) and `STEP_BUDGET` (default `20_000_000`).
 //! Prints CSV columns `N,M,steps,direct_median_ns,direct_min_ns,direct_max_ns,incremental_median_ns,incremental_min_ns,incremental_max_ns,speedup`.
 
 use std::error::Error;
