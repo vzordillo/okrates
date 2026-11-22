@@ -922,3 +922,83 @@ fn surface_catalysis_bad_args() {
     assert_eq!(stdout_p, "");
     assert!(stderr_p.contains("pressure"), "stderr: {stderr_p}");
 }
+
+#[test]
+fn application_benchmark_small() {
+    let (code, stdout, stderr) = run(example("application_benchmark").args([
+        "--steps",
+        "40",
+        "--reps",
+        "2",
+        "--max-defects",
+        "4",
+        "--cells",
+        "6",
+        "6",
+        "6",
+        "--cr-percent",
+        "10.0",
+        "--temperature",
+        "773",
+    ]));
+    assert_eq!(code, 0, "stderr: {stderr}");
+    assert_eq!(stderr, "");
+    for required in [
+        "# application_benchmark",
+        "# 1. fecr_ris_application_scaling",
+        "# 2. fecr_ris_capacity_invariance",
+        "# 3. fecr_ris_floor_policy_sensitivity",
+        "# 4. cross_template_application_throughput",
+        "all_parity = PARITY_OK",
+    ] {
+        assert!(
+            stdout.contains(required),
+            "missing {required:?} in:\n{stdout}"
+        );
+    }
+    for cap in ["4,", "8,", "16,", "64,"] {
+        assert!(
+            stdout.contains(&format!("\n{cap}")),
+            "missing capacity row {cap} in:\n{stdout}"
+        );
+    }
+    assert!(stdout.contains("symmetric_floor,40,"));
+    assert!(stdout.contains("unfloored,40,"));
+    assert!(stdout.contains("reaction_network_mm,"));
+    assert!(stdout.contains("lattice_hopping_fcc,"));
+    assert!(stdout.contains("lattice_gas_co_ox,"));
+    assert!(!stdout.contains("MISMATCH"));
+    assert!(!stdout.contains(",false"));
+}
+
+#[test]
+fn application_benchmark_bad_args() {
+    let usage = "usage: application_benchmark [--steps <N>] [--reps <R>] [--max-defects <D>] [--cells <nx> <ny> <nz>] [--cr-percent <pct>] [--temperature <K>]";
+    for bad in [
+        vec!["--unknown"],
+        vec!["--steps", "0"],
+        vec!["--reps", "0"],
+        vec!["--max-defects", "0"],
+        vec!["--cells", "0", "6", "6"],
+        vec!["--cr-percent", "105.0"],
+        vec!["--temperature", "-10"],
+    ] {
+        assert_usage_error(example("application_benchmark").args(bad), usage);
+    }
+
+    let (code, stdout, stderr) = run(example("application_benchmark").args([
+        "--steps",
+        "10",
+        "--reps",
+        "1",
+        "--max-defects",
+        "1",
+        "--cells",
+        "4",
+        "4",
+        "4",
+    ]));
+    assert_eq!(code, 1, "stderr: {stderr}");
+    assert_eq!(stdout, "");
+    assert!(stderr.contains("error: "), "stderr: {stderr}");
+}

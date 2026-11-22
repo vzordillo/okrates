@@ -5,10 +5,13 @@
 use std::collections::HashMap;
 use std::fs;
 
-use okrates_core::{Checkpointable, IncrementalModel, IncrementalSimulation, Model, Step};
+use okrates_core::{
+    CheckpointError, Checkpointable, IncrementalModel, IncrementalSimulation, Model, SimError,
+    Simulation, Step,
+};
 use okrates_models::bcc::{BccLattice, DISPLACEMENTS};
 use okrates_models::fecr::{Energetics, Species};
-use okrates_models::fecr_martinez::Martinez2012;
+use okrates_models::fecr_martinez::{BarrierFloorPolicy, Martinez2012};
 use okrates_models::fecr_ris::{
     AXES, Cell, Defect, DumbbellParams, FeCrRis, FeCrRisError, FeCrRisEvent, FeCrRisParams,
     FeCrRisState, RC_OFFSETS, Record,
@@ -2117,6 +2120,249 @@ fn t18_fast_paths_match_dense_and_wrap_boundaries() {
                 affected_d.contains(&slot),
                 "dense recombination slot {slot} missing from affected_slots"
             );
+        }
+    }
+}
+
+#[test]
+fn t19_barrier_floor_policy_sensitivity_and_evaluation_vs_fired_diagnostics() {
+    let base_params = FeCrRisParams {
+        cells: [6, 6, 6],
+        sink_planes: vec![],
+        temperature_k: 573.0,
+        k0_dpa_per_s: 0.0,
+        capacity: 4,
+        dumbbell: DumbbellParams::senninger2016_r1(),
+    };
+    let m_floor = FeCrRis::new(base_params.clone()).unwrap();
+    let m_unfloored = FeCrRis::new(base_params.clone())
+        .unwrap()
+        .with_barrier_floor_policy(BarrierFloorPolicy::Unfloored);
+    let m_strict = FeCrRis::new(base_params)
+        .unwrap()
+        .with_barrier_floor_policy(BarrierFloorPolicy::Strict);
+
+    assert_eq!(
+        m_floor.barrier_floor_policy(),
+        BarrierFloorPolicy::SymmetricFloor
+    );
+    assert_eq!(
+        m_unfloored.barrier_floor_policy(),
+        BarrierFloorPolicy::Unfloored
+    );
+    assert_eq!(m_strict.barrier_floor_policy(), BarrierFloorPolicy::Strict);
+
+    // Mixed Fe-Cr dumbbell at [4,4,4] along [1,1,0] with Cr neighbors facing the Cr end on C_Cr
+    // sites ([3,3,3], [3,3,5]) triggers raw < max(0, dE) on Fe-end migration (decisions.md floor note).
+    let mut occ = vec![Species::Fe; m_floor.lattice().site_count()];
+    occ[pos_site(&m_floor, [3, 3, 3])] = Species::Cr;
+    occ[pos_site(&m_floor, [3, 3, 5])] = Species::Cr;
+    let defect = Defect::Dumbbell {
+        site: pos_site(&m_floor, [4, 4, 4]),
+        axis: 0,
+        plus: Species::Fe,
+        minus: Species::Cr,
+    };
+    let state = m_floor.state_with_defects(occ, &[defect], 1).unwrap();
+
+    let (floored_jump, raw, de) = (0..8)
+        .filter_map(|j| {
+            let r = m_floor.raw_barrier(&state, 0, j);
+            let d = m_floor.energy_change(&state, 0, j);
+            (r.is_finite() && d.is_finite() && r < d.max(0.0)).then_some((j, r, d))
+        })
+        .next()
+        .expect("mixed Fe-Cr dumbbell facing Cr on C_Cr sites must have a raw < max(0, dE) jump");
+
+    assert!(raw < 0.0);
+    assert_eq!(m_floor.barrier(&state, 0, floored_jump), de.max(0.0));
+    assert_eq!(m_unfloored.barrier(&state, 0, floored_jump), raw);
+    assert!(m_strict.barrier(&state, 0, floored_jump).is_nan());
+    assert!(m_unfloored.rate(&state, 0, floored_jump) > m_floor.rate(&state, 0, floored_jump));
+    assert!(m_strict.rate(&state, 0, floored_jump).is_nan());
+
+    // Exact detailed balance holds under both SymmetricFloor and Unfloored.
+    assert!(assert_ratio(&m_floor, &state, 0, floored_jump) < 1e-12);
+    assert!(assert_ratio(&m_unfloored, &state, 0, floored_jump) < 1e-12);
+
+    // Strict rejects any floored jump across both Direct and Incremental catalogs without mutating state.
+    let mut sim_strict_direct = Simulation::new(m_strict.clone(), state.clone(), 1);
+    assert!(matches!(
+        sim_strict_direct.step(),
+        Err(SimError::InvalidRate { .. })
+    ));
+    assert_eq!(
+        sim_strict_direct.state().cells(),
+        state.cells(),
+        "Direct step must roll back on Strict InvalidRate"
+    );
+    assert!(matches!(
+        IncrementalSimulation::new(m_strict.clone(), state.clone(), 1),
+        Err(SimError::InvalidRate { .. })
+    ));
+
+    // Candidate barrier evaluations vs executed floored transitions diverge under both policies.
+    let mut dense_occ = vec![Species::Fe; m_floor.lattice().site_count()];
+    for (s, slot) in dense_occ.iter_mut().enumerate() {
+        if (s * 29 + 7) % 5 == 0 {
+            *slot = Species::Cr;
+        }
+    }
+    let sim_state = m_floor.state_with_defects(dense_occ, &[defect], 1).unwrap();
+    m_floor.reset_barrier_floor_evaluations();
+    m_unfloored.reset_barrier_floor_evaluations();
+
+    let mut sim_f = IncrementalSimulation::new(m_floor.clone(), sim_state.clone(), 7).unwrap();
+    let mut sim_u = IncrementalSimulation::new(m_unfloored.clone(), sim_state, 7).unwrap();
+    for _ in 0..40 {
+        assert!(matches!(sim_f.step().unwrap(), Step::Fired { .. }));
+        assert!(matches!(sim_u.step().unwrap(), Step::Fired { .. }));
+    }
+
+    let eval_f = sim_f.model().barrier_floor_evaluations();
+    let fired_f = sim_f.state().floored_dumbbell_jumps() + sim_f.state().floored_vacancy_jumps();
+    let eval_u = sim_u.model().barrier_floor_evaluations();
+    let fired_u = sim_u.state().floored_dumbbell_jumps() + sim_u.state().floored_vacancy_jumps();
+    assert!(
+        fired_f > 0,
+        "expected executed floored jumps under SymmetricFloor"
+    );
+    assert!(
+        fired_u > 0,
+        "expected executed below-floor jumps under Unfloored"
+    );
+    assert!(
+        eval_f > fired_f,
+        "evaluation count {eval_f} must exceed fired floored count {fired_f}"
+    );
+    assert!(
+        eval_u > fired_u,
+        "unfloored evaluation count {eval_u} must exceed fired below-floor count {fired_u}"
+    );
+    assert!(
+        sim_u.time() != sim_f.time(),
+        "Unfloored and SymmetricFloor policies must yield distinct kinetics"
+    );
+
+    sim_f.model().reset_barrier_floor_evaluations();
+    assert_eq!(sim_f.model().barrier_floor_evaluations(), 0);
+    assert_eq!(
+        sim_f.state().floored_dumbbell_jumps() + sim_f.state().floored_vacancy_jumps(),
+        fired_f
+    );
+
+    // Parameter encoding rejects cross-policy checkpoint resume.
+    let ckpt = sim_f.checkpoint();
+    assert!(matches!(
+        IncrementalSimulation::resume(m_unfloored, &ckpt),
+        Err(CheckpointError::ParamsMismatch)
+    ));
+}
+
+#[test]
+fn t20_defect_pool_capacity_invariance_and_literature_parameter_audit() {
+    // 1. Literature geometry & parameter invariants (Senninger et al. 2016 + Johnson 1964).
+    assert_eq!(AXES.len(), 6);
+    assert_eq!(RC_OFFSETS.len(), 50);
+    let shell_counts =
+        [3_i64, 4, 8, 11].map(|r2| RC_OFFSETS.iter().filter(|o| dot(**o, **o) == r2).count());
+    assert_eq!(shell_counts, [8, 6, 12, 24]);
+
+    let target = defining_barriers(&model([6, 6, 6], 0.0, 2), 137);
+    for (got, want) in target.iter().zip([0.340, 0.230, 0.3030, 0.050]) {
+        assert!(
+            (got - want).abs() < 1e-4,
+            "0 K R1 minimax barrier {got} vs nominal {want}"
+        );
+    }
+
+    let kb = BOLTZMANN_EV_PER_K;
+    for t in [0.0, 573.0, 650.0, 773.0, 950.0, 1000.0] {
+        let m = model([6, 6, 6], t, 2);
+        let barriers = defining_barriers(&m, 137);
+        for (got, want) in barriers.iter().zip(target) {
+            assert!(
+                (got - want).abs() <= 1e-12,
+                "T = {t} K defining barrier {got} vs 0 K {want}"
+            );
+        }
+        if t > 0.0 {
+            let pure_fe = m
+                .state_with_defects(
+                    vec![Species::Fe; m.lattice().site_count()],
+                    &[Defect::Dumbbell {
+                        site: 137,
+                        axis: 0,
+                        plus: Species::Fe,
+                        minus: Species::Fe,
+                    }],
+                    1,
+                )
+                .unwrap();
+            let total: f64 = (0..8).map(|j| m.rate(&pure_fe, 0, j)).sum();
+            let d = m.params().dumbbell;
+            let expected = 4.0 * d.nu0 * d.ds_mig_kb.exp() * (-target[0] / (kb * t)).exp();
+            assert!(
+                (total - expected).abs() / expected <= 1e-12,
+                "T = {t} K pure-Fe dumbbell total rate {total} vs z_eff=4 rate {expected}"
+            );
+        }
+    }
+
+    // 2. Defect-pool capacity invariance when capacity >= peak defect load across both backends.
+    #[derive(Clone, PartialEq, Eq, Debug)]
+    struct CapSnapshot {
+        time_bits: u64,
+        created: u64,
+        recombined: u64,
+        absorbed_v: u64,
+        absorbed_i: u64,
+        floored_db: u64,
+        floored_vac: u64,
+        peak_defects: u64,
+        cells: Vec<Cell>,
+    }
+
+    let mut reference: Option<CapSnapshot> = None;
+    for cap in [4_usize, 8, 16, 64] {
+        let m = ris_model([6, 6, 6], 773.0, 5.0e-2, cap, &[0]);
+        let s = m.random_state(43, 17, 29).unwrap();
+
+        let mut sim_d = Simulation::new(m.clone(), s.clone(), 42);
+        let mut sim_i = IncrementalSimulation::new(m, s, 42).unwrap();
+        for _ in 0..200 {
+            assert!(matches!(sim_d.step().unwrap(), Step::Fired { .. }));
+            assert!(matches!(sim_i.step().unwrap(), Step::Fired { .. }));
+        }
+
+        for (label, cur_time, cur_state) in [
+            ("direct", sim_d.time(), sim_d.state()),
+            ("incremental", sim_i.time(), sim_i.state()),
+        ] {
+            assert!(
+                cur_state.peak_defects() <= 4,
+                "cap={cap} ({label}) peak_defects {} exceeded 4",
+                cur_state.peak_defects()
+            );
+            let snap = CapSnapshot {
+                time_bits: cur_time.to_bits(),
+                created: cur_state.created(),
+                recombined: cur_state.recombined(),
+                absorbed_v: cur_state.absorbed_v(),
+                absorbed_i: cur_state.absorbed_i(),
+                floored_db: cur_state.floored_dumbbell_jumps(),
+                floored_vac: cur_state.floored_vacancy_jumps(),
+                peak_defects: cur_state.peak_defects(),
+                cells: cur_state.cells().to_vec(),
+            };
+            if let Some(ref want) = reference {
+                assert_eq!(
+                    snap, *want,
+                    "cap={cap} ({label}) snapshot mismatch vs baseline"
+                );
+            } else {
+                reference = Some(snap);
+            }
         }
     }
 }

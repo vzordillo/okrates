@@ -268,7 +268,12 @@ class RunManifest:
 
 @dataclass(frozen=True, slots=True)
 class DiffusionResult:
-    """Fe-Cr transport coefficients in `m^2/s`, ratio-of-means correlation factor `f` with delete-1 jackknife standard error `f_se` (Quenouille, J. R. Stat. Soc. B 11, 68 (1949), doi:10.1111/j.2517-6161.1949.tb00023.x; Biometrika 43, 353 (1956), doi:10.1093/biomet/43.3-4.353; Tukey, Ann. Math. Stat. 29, 614 (1958), doi:10.1214/aoms/1177706647), and provenance manifest."""
+    """Fe-Cr transport coefficients in `m^2/s`, ratio-of-means correlation factor `f` with delete-1 jackknife standard error `f_se` (Quenouille, J. R. Stat. Soc. B 11, 68 (1949), doi:10.1111/j.2517-6161.1949.tb00023.x; Biometrika 43, 353 (1956), doi:10.1093/biomet/43.3-4.353; Tukey, Ann. Math. Stat. 29, 614 (1958), doi:10.1214/aoms/1177706647), and provenance manifest.
+
+    `barrier_floor_activations` (and its alias property `barrier_floor_evaluations`)
+    counts candidate barrier evaluations where `E_saddle - E_initial < max(0, dE)`
+    across neighbor enumeration, not executed transitions.
+    """
 
     D_v: float
     D_v_se: float
@@ -287,6 +292,11 @@ class DiffusionResult:
     barrier_floor_activations: int
     mean_final_sro_alpha1: float | None
     manifest: RunManifest
+
+    @property
+    def barrier_floor_evaluations(self) -> int:
+        """Candidate barrier evaluations where raw < max(0, dE) across neighbor enumeration (alias of barrier_floor_activations, not executed jumps)."""
+        return self.barrier_floor_activations
 
     def to_dict(self) -> dict[str, float | int | None | npt.NDArray[np.float64]]:
         return {

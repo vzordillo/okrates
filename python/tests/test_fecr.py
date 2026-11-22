@@ -388,6 +388,21 @@ def test_barrier_floor_activations_is_an_int():
     assert martinez["barrier_floor_activations"] >= 0
     assert okrates.fecr_diffusion(**SMALL)["barrier_floor_activations"] == 0
 
+    shifted = okrates.run_fecr_diffusion(
+        lattice=okrates.LatticeConfig(cells=(4, 4, 4), lattice_parameter_m=2.8665e-10),
+        energetics=okrates.Martinez2012Config(
+            barrier_policy="symmetric_floor",
+            saddle_shift_ev=-0.15,
+        ),
+        cr_count=63,
+        temperature_k=800.0,
+        sampling=okrates.SamplingConfig(t_end=1e-8, sample_count=4),
+        runs=2,
+        seed=9000,
+    )
+    assert shifted.barrier_floor_evaluations == shifted.barrier_floor_activations
+    assert shifted.barrier_floor_evaluations > 0
+
 
 def test_run_manifest_immutability_and_schema_validation():
     res = okrates.run_fecr_diffusion(

@@ -709,3 +709,40 @@ fn invalid_occupancy_lengths_return_nan_across_martinez2012() {
         assert!(energetics.total_energy(&lattice, bad).is_nan());
     }
 }
+
+#[test]
+fn barrier_floor_evaluations_and_is_raw_barrier_floored_distinguish_candidates() {
+    let lattice = BccLattice::new([6, 6, 6]).unwrap();
+    let helper = model([6, 6, 6], 800.0);
+    let state = helper.random_state(43, 19).unwrap();
+    let energetics = Martinez2012::new(800.0).unwrap().with_saddle_shift(-0.30);
+    energetics.reset_barrier_floor_evaluations();
+    assert_eq!(energetics.barrier_floor_evaluations(), 0);
+    assert_eq!(energetics.floor_activations(), 0);
+
+    let occ = state.occupancy();
+    let v = state.vacancy();
+    let mut floored_dir = None;
+    for d in 0..8 {
+        let atom = lattice.neighbor(v, d);
+        if energetics.is_raw_barrier_floored(&lattice, occ, v, atom) {
+            floored_dir = Some(atom);
+            break;
+        }
+    }
+    let atom = floored_dir.expect("saddle shift -0.30 should force at least one floored jump");
+    assert_eq!(energetics.barrier_floor_evaluations(), 0);
+    assert_eq!(energetics.floor_activations(), 0);
+
+    let raw = energetics.raw_barrier(&lattice, occ, v, atom);
+    let de = energetics.exchange_delta(&lattice, occ, v, atom);
+    let eff = energetics.barrier(&lattice, occ, v, atom);
+    assert!(raw < de.max(0.0));
+    assert_eq!(eff, de.max(0.0));
+    assert_eq!(energetics.barrier_floor_evaluations(), 1);
+    assert_eq!(energetics.floor_activations(), 1);
+
+    energetics.reset_barrier_floor_evaluations();
+    assert_eq!(energetics.barrier_floor_evaluations(), 0);
+    assert_eq!(energetics.floor_activations(), 0);
+}
