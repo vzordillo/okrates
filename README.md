@@ -37,13 +37,14 @@
 Physics and state rules sit behind core traits (`Model`, `ReversibleModel`, `TransitionTopology`, `RateModel`, `Checkpointable`), decoupled from the BKL engine, random streams, compensated clock, trajectory sampler, and Rayon replica scheduler. Built-in material models and NEB barrier-table adapters (Henkelman et al., 2000) plug into that seam, so adding a new physical system only requires implementing local transition updates and atomic rollback.
 
 ```mermaid
-%%{init: {"flowchart": {"nodeSpacing": 18, "rankSpacing": 34, "padding": 8, "curve": "basis"}, "themeVariables": {"fontSize": "15px"}}}%%
+%%{init: {"flowchart": {"nodeSpacing": 16, "rankSpacing": 26, "padding": 8, "curve": "basis"}, "themeVariables": {"fontSize": "15px"}}}%%
 flowchart LR
     subgraph phys["Physics · per material"]
         direction TB
         builtin("Built-in models<br/>Fe–Cr · RIS · reactions · ionic · surface")
         tables("Tabulated DFT barriers<br/>NEB adapters · balance checks")
         custom("Custom model<br/>any state space")
+        builtin ~~~ tables ~~~ custom
     end
     seam("Model trait seam<br/>rates · apply · undo")
     subgraph core["Core engine · shared by every model"]
@@ -51,12 +52,14 @@ flowchart LR
         direct("DirectCatalog<br/>O(M) per step")
         sumtree("SumTreeCatalog<br/>O(k log M) per step")
         engine("Transactional BKL step<br/>ChaCha12 streams · TwoSum clock")
+        direct ~~~ sumtree ~~~ engine
     end
     subgraph out["Outputs"]
         direction TB
         ens("Ensembles & estimators<br/>D*, L ratios, RIS, TOF")
         ckpt("Exact checkpoints<br/>bit-for-bit resume")
         prov("RunManifest<br/>SHA-256 provenance")
+        ens ~~~ ckpt ~~~ prov
     end
     api(["Rust crates &<br/>typed Python"])
     phys --> seam --> core --> out --> api
@@ -176,7 +179,16 @@ runs = 2000
 
 **Result.** Across `2,000` independent runs (~`1,000` jumps each), `d_hat` agrees with `r a²` within `0.73` standard errors.
 
-<p align="center"><img src="assets/vacancy-msd.svg" width="640" alt="Mean squared displacement of one vacancy against time, 200 runs, following the exact line 6 r a squared t"></p>
+<table>
+  <tr>
+    <td width="50%"><img src="assets/vacancy-walk.gif" width="100%" alt="4x4x4 BCC single vacancy (red ring) taking 90 jumps at 800 K with a fading 12-hop trail"></td>
+    <td width="50%"><img src="assets/vacancy-msd.svg" width="100%" alt="Mean squared displacement of one vacancy against time, 200 runs, following the exact line 6 r a squared t"></td>
+  </tr>
+  <tr>
+    <td>Single vacancy (red) walking <code>90</code> jumps (<code>14.16 ns</code>, <code>R² / a² = 70.0</code>) on a <code>4×4×4</code> BCC box at <code>800 K</code> with a fading 12-hop trail (<code>VacancyDiffusion</code>).</td>
+    <td>Ensemble mean squared displacement (<code>200</code> runs) tracking the exact analytic line <code>6 r a² t</code>.</td>
+  </tr>
+</table>
 
 ### 2. Vacancy diffusion in Fe–Cr alloys
 
@@ -230,6 +242,8 @@ python examples/python/fecr_martinez_comparison.py 1e6 64 4
 
 <p align="center"><img src="assets/fecr-arrhenius.svg" width="640" alt="Tracer diffusivities of Cr and Fe against 1000/T on a log axis; Cr is about twice Fe at every temperature"></p>
 
+<p align="center"><em>See <a href="#about-this-repository"><code>fecr-snapshot.gif</code></a> at the top of the README for a 3D <code>Fe–20%Cr</code> Kawasaki anneal and vacancy-walk animation.</em></p>
+
 ### 3. Self-interstitials, Onsager transport, and grain-boundary RIS in Fe–Cr
 
 **What it tests.** Extends the Martínez (2012) vacancy alloy model to irradiation conditions following Senninger et al. (*Acta Mater.* **103**, 1–11, 2016):
@@ -281,7 +295,16 @@ wall_s=3.9977
 
 At `15% Cr`, the `+0.062 eV` migration-energy offset arises because the unpublished multi-Cr saddle terms are unconstrained beyond 1-Cr Fig. 2, which also shifts concentrated D<sub>I</sub> `1.26–2.05×` above Fig. 3.
 
-<p align="center"><img src="assets/fecr-ris-onsager.svg" width="640" alt="Fe-10% Cr Onsager coupling ratios L_CrI/L_FeI and L_CrV/L_FeV from 400 to 1200 K crossing at T* = 768 K"></p>
+<table>
+  <tr>
+    <td width="50%"><img src="assets/fecr-dumbbell.gif" width="100%" alt="6x6x6 BCC Fe-10% Cr box with a single <110> self-interstitial dumbbell (green) converting between Fe-Fe and Fe-Cr and dragging Cr atoms at 650 K"></td>
+    <td width="50%"><img src="assets/fecr-ris-onsager.svg" width="100%" alt="Fe-10% Cr Onsager coupling ratios L_CrI/L_FeI and L_CrV/L_FeV from 400 to 1200 K crossing at T* = 768 K"></td>
+  </tr>
+  <tr>
+    <td>Single <code>⟨110⟩</code> dumbbell (<code>FeCrRis</code>, <code>Fe–10%Cr</code>, <code>432</code> sites, <code>650 K</code>) executing <code>110</code> Johnson 60° rotation–translation jumps (<code>88</code> mixed <code>Fe–Cr</code> frames, <code>99</code> Cr moves).</td>
+    <td><code>Fe–10%Cr</code> bulk Onsager flux ratios L<sub>Cr,I</sub> / L<sub>Fe,I</sub> and L<sub>Cr,V</sub> / L<sub>Fe,V</sub> across <code>400–1200 K</code>, crossing at T<sup>∗</sup> = <code>768 K</code>.</td>
+  </tr>
+</table>
 
 #### 3b. Grain-boundary RIS kinetics and `573–873 K` crossover map
 
@@ -333,6 +356,8 @@ final steps=91196 t=1.006787e1 dose=1.006787e-2 V=1 I=1 V_peak=1 I_peak=1 V_mean
 | `12%` | `+0.0537..+0.0726` | `-0.0506..-0.0850` | `691 ± 23 K` (`1e-7`), `661 ± 18 K` (`1e-5`), `732 ± 604 K` (`1e-3`, `-0.0010` at `773 K`) | Clean enrichment-to-depletion inversion between `10%` and `15% Cr` |
 
 <p align="center"><img src="assets/fecr-ris-segregation.svg" width="640" alt="Gibbsian Cr excess S_Cr_tot versus temperature for 5, 9, and 12% Cr at 1e-7 dpa/s and 0.15 dpa showing crossover from enrichment to depletion"></p>
+
+<p align="center"><em>See <a href="#about-this-repository"><code>fecr-ris.gif</code></a> at the top of the README for 3D <code>Fe–10%Cr</code> Frenkel-pair creation, dumbbell migration, recombination, and sink absorption.</em></p>
 
 - **Senninger Fig. 7 reference check (`Fe-9%Cr`, `563 K`, `1e-6 dpa/s`, `0.20 dpa`):** Yields `S_Cr^tot = +0.1291 ± 0.0121 nm` (`phi_rel = 0.1474 dpa`, `24.3 s`), matching the Fig. 7 Cr-enrichment regime prior to α′ precipitation.
 - **Near-GB profile shape & reservoir rule:** Because single-plane sink exchange at `d = 0` lets fast Cr–vacancy exchange transfer Cr back one plane, dumbbell-dragged Cr peaks on `|d| = 1, 2` (`0.105–0.142` at `9–12% Cr`) while `d = 0` sits at `0.050–0.088`. Integrated excess S<sub>Cr</sub><sup>tot</sup>—not `d = 0` alone—measures total segregation.
@@ -420,7 +445,16 @@ invariants = verified
 
 **Result.** Single-ion FCC transport recovers `D₀ = 1.600 × 10⁻⁹ m²/s` (`1.604e-9`, `H_R = 1.000000`), while `θ = 0.25` lowers tracer diffusivity relative to collective diffusion (`H_R = 0.917502`) with all exclusion invariants verified. Across a full concentration sweep (`256` replicas/point, `N = 1..224` ions), `D_collective / D₀` closely follows `1 − θ` while `H_R` decreases smoothly toward `~0.79` near full occupancy.
 
-<p align="center"><img src="assets/ionic-diffusion-fcc.svg" width="640" alt="Normalized collective and tracer diffusivities and Haven ratio H_R versus FCC site occupancy theta from 256-run ensembles"></p>
+<table>
+  <tr>
+    <td width="50%"><img src="assets/ionic-diffusion-fcc.gif" width="100%" alt="4x4x4 FCC lattice with 64 excluded ions (63 blue, 1 highlighted orange tracer with trail) over 1200 bulk steps"></td>
+    <td width="50%"><img src="assets/ionic-diffusion-fcc.svg" width="100%" alt="Normalized collective and tracer diffusivities and Haven ratio H_R versus FCC site occupancy theta from 256-run ensembles"></td>
+  </tr>
+  <tr>
+    <td><code>64</code> excluded ions (<code>θ = 0.25</code>) diffusing on a <code>4×4×4</code> FCC lattice (<code>1,200</code> steps, <code>0.200 ns</code>) with one highlighted tracer ion (orange) and its trail (<code>R² / a² = 35.5</code>).</td>
+    <td>Normalized collective and tracer diffusivities and Haven ratio H<sub>R</sub> versus FCC occupancy <code>θ</code> (<code>256</code> runs/point).</td>
+  </tr>
+</table>
 
 ### 6. Surface lattice-gas catalysis (Langmuir–Hinshelwood CO oxidation)
 
@@ -463,7 +497,16 @@ conservation = verified
 
 **Result.** Over 32 replicas on an `8x8` catalyst surface (`p_CO = p_O2 = 1 bar`, `550 K`), coverages reach `theta_CO = 0.2573`, `theta_O = 0.3052`, `theta_empty = 0.4375` with CO₂ turnover frequency `7.810 s⁻¹ site⁻¹` and exact surface stoichiometry verified at every sample. Varying `p_CO` from `0.1` to `16 bar` at fixed `p_O2 = 1 bar` recovers the classic Langmuir–Hinshelwood reactivity peak (`10.94 s⁻¹ site⁻¹` around `p_CO = 5 bar`) followed by CO poisoning (`θ_CO = 0.839`, `TOF = 4.03 s⁻¹ site⁻¹` at `16 bar`).
 
-<p align="center"><img src="assets/surface-catalysis-co.svg" width="640" alt="CO and O coverages and CO2 turnover frequency versus CO partial pressure at p_O2 = 1 bar and 550 K showing the Langmuir-Hinshelwood volcano peak"></p>
+<table>
+  <tr>
+    <td width="50%"><img src="assets/surface-catalysis-co.gif" width="100%" alt="8x8 square catalyst surface at 550 K and p_CO = 5 bar showing CO* (orange), O* (cyan), and green CO2 reaction flashes"></td>
+    <td width="50%"><img src="assets/surface-catalysis-co.svg" width="100%" alt="CO and O coverages and CO2 turnover frequency versus CO partial pressure at p_O2 = 1 bar and 550 K showing the Langmuir-Hinshelwood volcano peak"></td>
+  </tr>
+  <tr>
+    <td><code>8×8</code> square catalyst surface (<code>550 K</code>, <code>p_CO = 5 bar</code>, <code>p_O2 = 1 bar</code>) showing <code>CO*</code> (orange), <code>O*</code> (cyan), and green <code>CO* + O* → CO₂(g) + 2*</code> reaction flashes (<code>120</code> reactions over <code>0.16 s</code>).</td>
+    <td>Steady coverages (<code>θ_CO</code>, <code>θ_O</code>) and CO₂ turnover frequency (<code>TOF</code>) versus <code>p_CO</code>, peaking at <code>10.94 s⁻¹ site⁻¹</code> at <code>5 bar</code>.</td>
+  </tr>
+</table>
 
 ## Performance
 
