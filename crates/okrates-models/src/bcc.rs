@@ -143,6 +143,7 @@ impl BccLattice {
     }
 }
 
+/// Supercell dimension bounds failure when constructing a [`BccLattice`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LatticeError {
     TooSmall { cells: [usize; 3] },

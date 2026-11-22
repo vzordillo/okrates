@@ -8,9 +8,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::digest::sha256_hex;
 
+/// Supported [`BarrierSet`] JSON schema version (`1`).
 pub const BARRIER_SCHEMA_VERSION: u32 = 1;
 const BOLTZMANN_EV_PER_K: f64 = 1.380_649e-23 / 1.602_176_634e-19;
 
+/// Electronic-structure code, exchange-correlation functional, and workflow identifier for a [`BarrierRecord`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BarrierProvenance {
     pub source_code: String,
@@ -116,19 +118,25 @@ impl BarrierRecord {
         if !temperature_k.is_finite() || temperature_k <= 0.0 {
             return Err(BarrierValidationError::InvalidTemperature(temperature_k));
         }
+        let kt = BOLTZMANN_EV_PER_K * temperature_k;
+        if !kt.is_finite() || kt == 0.0 {
+            return Err(BarrierValidationError::InvalidTemperature(temperature_k));
+        }
         self.validate_fields()?;
         let rev_v0 = self
             .reverse_attempt_frequency_hz
             .unwrap_or(self.attempt_frequency_hz);
         let residual_ev =
             (self.forward_barrier_ev - self.reverse_barrier_ev) - self.delta_energy_ev;
-        Ok((self.attempt_frequency_hz.ln()
-            - rev_v0.ln()
-            - residual_ev / (BOLTZMANN_EV_PER_K * temperature_k))
-            .exp())
+        let ratio = (self.attempt_frequency_hz.ln() - rev_v0.ln() - residual_ev / kt).exp();
+        if !ratio.is_finite() {
+            return Err(BarrierValidationError::InvalidTemperature(temperature_k));
+        }
+        Ok(ratio)
     }
 }
 
+/// Schema, bounds, temperature-window, or detailed-balance reciprocity violation in a [`BarrierSet`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum BarrierValidationError {
     UnsupportedSchema(u32),
@@ -281,6 +289,7 @@ impl From<BarrierValidationError> for BarrierJsonError {
     }
 }
 
+/// Validated collection of unique `(migrating_species, env_key)` [`BarrierRecord`]s within `tolerance_ev` (eV).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BarrierSet {
     pub schema_version: u32,

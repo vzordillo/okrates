@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::barrier::{BarrierProvenance, BarrierRecord, BarrierSet, BarrierValidationError};
 
+/// JSON syntax, NEB image-count/finiteness, or [`BarrierValidationError`] failure during DFT adapter conversion.
 #[derive(Debug)]
 pub enum AdapterError {
     Json(serde_json::Error),
@@ -73,6 +74,7 @@ pub struct PymatgenNebTask {
     pub temp_range_k: Option<[f64; 2]>,
 }
 
+/// Top-level `pymatgen` / `atomate2` VASP NEB task collection (`tolerance_ev` in eV).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PymatgenNebCollection {
     pub name: String,
@@ -80,6 +82,7 @@ pub struct PymatgenNebCollection {
     pub tasks: Vec<PymatgenNebTask>,
 }
 
+/// Imports and validates a `pymatgen` / `atomate2` VASP NEB JSON document (`>= 3` images/task, energies in eV, `v0_hz` in Hz).
 pub fn import_pymatgen_vasp_json(json: &str) -> Result<BarrierSet, AdapterError> {
     let doc: PymatgenNebCollection = serde_json::from_str(json)?;
     let mut records = Vec::with_capacity(doc.tasks.len());
@@ -166,6 +169,7 @@ pub struct AiidaQePath {
     pub temp_range_k: Option<[f64; 2]>,
 }
 
+/// Top-level `AiiDA-QuantumESPRESSO` NEB WorkChain barrier export (`tolerance_ev` in eV).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AiidaQeNebExport {
     pub workchain_uuid: String,
@@ -175,6 +179,7 @@ pub struct AiidaQeNebExport {
     pub paths: Vec<AiidaQePath>,
 }
 
+/// Imports and validates an `AiiDA-QuantumESPRESSO` NEB JSON document (converting `attempt_frequency_thz` from THz to Hz).
 pub fn import_aiida_qe_json(json: &str) -> Result<BarrierSet, AdapterError> {
     let doc: AiidaQeNebExport = serde_json::from_str(json)?;
     let records = doc
@@ -201,6 +206,13 @@ pub fn import_aiida_qe_json(json: &str) -> Result<BarrierSet, AdapterError> {
     Ok(BarrierSet::new(doc.name, doc.tolerance_ev, records)?)
 }
 
+/// Exports a validated [`BarrierSet`] in `AiiDA-QuantumESPRESSO` NEB JSON layout (`THz = 1e12 Hz`),
+/// rejecting records whose `attempt_frequency_hz * 1e-12` underflows to `0.0` or is non-finite.
+///
+/// This is a lossy external format projection: `reverse_attempt_frequency_hz` is omitted,
+/// per-record `workflow_id` is replaced by `workchain_uuid`, and `dft_functional` is taken from
+/// the first record. Use [`BarrierSet::to_json_pretty`] and [`BarrierSet::from_json_str`] for
+/// lossless barrier persistence.
 pub fn export_aiida_qe_json(
     set: &BarrierSet,
     workchain_uuid: &str,
@@ -211,21 +223,29 @@ pub fn export_aiida_qe_json(
         .first()
         .and_then(|r| r.provenance.as_ref())
         .and_then(|p| p.functional.clone());
-    let paths = set
-        .records
-        .iter()
-        .map(|r| AiidaQePath {
+    let mut paths = Vec::with_capacity(set.records.len());
+    for r in &set.records {
+        let attempt_frequency_thz = r.attempt_frequency_hz * 1e-12;
+        if !attempt_frequency_thz.is_finite() || attempt_frequency_thz <= 0.0 {
+            return Err(AdapterError::Validation(
+                BarrierValidationError::InvalidAttemptFrequency {
+                    id: r.id.clone(),
+                    value_hz: r.attempt_frequency_hz,
+                },
+            ));
+        }
+        paths.push(AiidaQePath {
             label: r.id.clone(),
             species: r.migrating_species.clone(),
             env_key: r.env_key.clone(),
             forward_barrier_ev: r.forward_barrier_ev,
             reverse_barrier_ev: r.reverse_barrier_ev,
             reaction_energy_ev: r.delta_energy_ev,
-            attempt_frequency_thz: r.attempt_frequency_hz * 1e-12,
+            attempt_frequency_thz,
             barrier_uncertainty_ev: r.barrier_std_ev,
             temp_range_k: r.temp_range_k,
-        })
-        .collect();
+        });
+    }
     Ok(serde_json::to_string_pretty(&AiidaQeNebExport {
         workchain_uuid: workchain_uuid.to_string(),
         name: set.name.clone(),

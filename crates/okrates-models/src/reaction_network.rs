@@ -10,6 +10,7 @@ use std::fmt;
 
 use okrates_core::{Checkpointable, IncrementalModel, Model, ReversibleModel, SumTree};
 
+/// Participant side of a stoichiometric entry in a [`ReactionChannel`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StoichiometryRole {
     Reactant,
@@ -25,6 +26,7 @@ impl fmt::Display for StoichiometryRole {
     }
 }
 
+/// Network construction, conservation-law, or copy-count overflow failure in [`ReactionNetwork`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum ReactionError {
     ZeroSpecies,
@@ -256,6 +258,7 @@ struct CompiledChannel {
     reverse_channel: Option<usize>,
 }
 
+/// Fired reaction channel index (`0..channel_count`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ReactionEvent(pub usize);
 
@@ -268,6 +271,7 @@ pub struct ReactionUndo {
     channel: usize,
 }
 
+/// Molecule copy counts per species and cumulative firing counts per channel.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReactionState {
     pub counts: Vec<u64>,
@@ -288,6 +292,7 @@ impl ReactionState {
     }
 }
 
+/// Compiled mass-action reaction network with precomputed channel dependency lists and optional linear conservation laws.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ReactionNetwork {
     species_count: usize,

@@ -25,6 +25,7 @@ use okrates_schema::{Conditions, EstimatorSpec, RngPolicy, RunManifest};
 use crate::fecr::{Energetics, FeCrError, FeCrModel, FeCrState, Species};
 use crate::fecr_anneal::KawasakiAnnealer;
 
+/// Linear regression estimator for extracting diffusivities from trajectory displacements.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FitMethod {
     #[default]
@@ -41,6 +42,7 @@ impl FitMethod {
     }
 }
 
+/// Time window `[t_equil, t_end]` (s), sample count, `lattice_parameter`, and slope estimator for Fe–Cr transport.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TransportConfig {
     pub t_equil: f64,
@@ -75,6 +77,7 @@ impl TransportConfig {
     }
 }
 
+/// Configuration, allocation, model, or trajectory-sampling failure in Fe–Cr transport runs.
 #[derive(Debug)]
 pub enum TransportError {
     Model(FeCrError),
@@ -158,8 +161,30 @@ fn dot(a: [i128; 3], b: [i128; 3]) -> f64 {
     (0..3).map(|axis| (a[axis] as f64) * (b[axis] as f64)).sum()
 }
 
+fn validate_lattice_parameter(lattice_parameter: f64) -> Result<(), TransportError> {
+    let half = 0.5 * lattice_parameter;
+    let scale = half * half;
+    if !lattice_parameter.is_finite()
+        || lattice_parameter <= 0.0
+        || !scale.is_finite()
+        || scale == 0.0
+    {
+        return Err(TransportError::InvalidLatticeParameter(lattice_parameter));
+    }
+    Ok(())
+}
+
+fn check_sample_allocation(sample_count: usize) -> Result<(), FeCrError> {
+    let mut probe = Vec::<Observables>::new();
+    probe
+        .try_reserve_exact(sample_count)
+        .map_err(|_| FeCrError::SampleAllocation(sample_count))
+}
+
+/// Evaluates tracer, collective, and vacancy squared displacements in `lattice_parameter^2` units.
 pub fn observables(state: &FeCrState, lattice_parameter: f64) -> Observables {
-    let scale = lattice_parameter * lattice_parameter / 4.0;
+    let half = 0.5 * lattice_parameter;
+    let scale = half * half;
     let [n_fe, n_cr, _] = state.counts();
     let sum_fe = state.tracer_squared_sum(Species::Fe);
     let sum_cr = state.tracer_squared_sum(Species::Cr);
@@ -209,9 +234,7 @@ pub fn sample_fecr_run<E: Energetics>(
     lattice_parameter: f64,
     max_steps: Option<u64>,
 ) -> Result<SampledTrajectory<Observables>, TransportError> {
-    if !lattice_parameter.is_finite() || lattice_parameter <= 0.0 {
-        return Err(TransportError::InvalidLatticeParameter(lattice_parameter));
-    }
+    validate_lattice_parameter(lattice_parameter)?;
     Ok(sample_trajectory_with(
         sim,
         grid,
@@ -230,6 +253,8 @@ pub fn sample_run<E: Energetics>(
     k_count: usize,
     lattice_parameter: f64,
 ) -> Result<(Vec<f64>, Vec<Observables>, u64), TransportError> {
+    validate_lattice_parameter(lattice_parameter)?;
+    check_sample_allocation(k_count)?;
     let grid = SampleGrid::from_origin(t_end, k_count)?;
     let mut sim = Simulation::new(model, state, seed);
     let traj = sample_fecr_run(&mut sim, &grid, lattice_parameter, None)?;
@@ -243,7 +268,48 @@ pub fn origin_slope(times: &[f64], values: &[f64]) -> f64 {
     }
     let num: f64 = times.iter().zip(values).map(|(t, v)| t * v).sum();
     let den: f64 = times.iter().map(|t| t * t).sum();
-    num / den
+    if num.is_finite() && den.is_finite() && den != 0.0 {
+        return num / den;
+    }
+    if times.iter().any(|t| !t.is_finite()) || values.iter().any(|v| !v.is_finite()) {
+        return f64::NAN;
+    }
+    let t_max = times.iter().fold(0.0_f64, |acc, &t| acc.max(t.abs()));
+    if t_max == 0.0 {
+        return f64::NAN;
+    }
+    let den_s: f64 = times
+        .iter()
+        .map(|&t| {
+            let u = t / t_max;
+            u * u
+        })
+        .sum();
+    if den_s == 0.0 || !den_s.is_finite() {
+        return f64::NAN;
+    }
+    let num_s: f64 = times
+        .iter()
+        .zip(values)
+        .map(|(&t, &v)| (t / t_max) * v)
+        .sum();
+    if num_s.is_finite() {
+        return (num_s / den_s) / t_max;
+    }
+    let v_max = values.iter().fold(0.0_f64, |acc, &v| acc.max(v.abs()));
+    if v_max == 0.0 {
+        return 0.0;
+    }
+    let num_sv: f64 = times
+        .iter()
+        .zip(values)
+        .map(|(&t, &v)| (t / t_max) * (v / v_max))
+        .sum();
+    if t_max >= 1.0 {
+        ((num_sv / den_s) / t_max) * v_max
+    } else {
+        ((num_sv / den_s) * v_max) / t_max
+    }
 }
 
 /// Ordinary least-squares slope with free intercept (`NaN` if `< 2` points or mismatched slices).
@@ -261,7 +327,58 @@ pub fn ols_slope(times: &[f64], values: &[f64]) -> f64 {
         .map(|(&t, &v)| ((t - t0) - mean_dt) * (v - mean_v))
         .sum();
     let den: f64 = times.iter().map(|&t| ((t - t0) - mean_dt).powi(2)).sum();
-    num / den
+    if num.is_finite() && den.is_finite() && den != 0.0 {
+        return num / den;
+    }
+    if times.iter().any(|t| !t.is_finite()) || values.iter().any(|v| !v.is_finite()) {
+        return f64::NAN;
+    }
+    let dt_max = times
+        .iter()
+        .fold(0.0_f64, |acc, &t| acc.max((t - t0).abs()));
+    if dt_max == 0.0 {
+        return f64::NAN;
+    }
+    let (t_scale, u): (f64, Vec<f64>) = if dt_max.is_finite() {
+        (dt_max, times.iter().map(|&t| (t - t0) / dt_max).collect())
+    } else {
+        let t_max = times.iter().fold(0.0_f64, |acc, &t| acc.max(t.abs()));
+        (
+            t_max,
+            times.iter().map(|&t| (t / t_max) - (t0 / t_max)).collect(),
+        )
+    };
+    let mean_u = u.iter().sum::<f64>() / n;
+    let den_u: f64 = u.iter().map(|&ui| (ui - mean_u).powi(2)).sum();
+    if den_u == 0.0 || !den_u.is_finite() {
+        return f64::NAN;
+    }
+    if mean_v.is_finite() {
+        let num_u: f64 = u
+            .iter()
+            .zip(values)
+            .map(|(&ui, &v)| (ui - mean_u) * (v - mean_v))
+            .sum();
+        if num_u.is_finite() {
+            return (num_u / den_u) / t_scale;
+        }
+    }
+    let v_max = values.iter().fold(0.0_f64, |acc, &v| acc.max(v.abs()));
+    if v_max == 0.0 {
+        return 0.0;
+    }
+    let w: Vec<f64> = values.iter().map(|&v| v / v_max).collect();
+    let mean_w = w.iter().sum::<f64>() / n;
+    let num_uw: f64 = u
+        .iter()
+        .zip(&w)
+        .map(|(&ui, &wi)| (ui - mean_u) * (wi - mean_w))
+        .sum();
+    if t_scale >= 1.0 {
+        ((num_uw / den_u) / t_scale) * v_max
+    } else {
+        ((num_uw / den_u) * v_max) / t_scale
+    }
 }
 
 /// Sample mean and standard error `s / sqrt(n)` with Bessel correction `n - 1`.
@@ -319,6 +436,7 @@ pub struct ReplicaEstimate {
     pub vacancy: f64,
 }
 
+/// Fits three-dimensional diffusivity coefficients (`slope / 6`) across all observable channels.
 pub fn estimate(
     times: &[f64],
     samples: &[Observables],
@@ -341,6 +459,7 @@ pub fn estimate(
     }
 }
 
+/// Diffusivity fit, split-window drift estimates, jump count, and optional anneal trace for one replica.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ReplicaRun {
     pub estimate: ReplicaEstimate,
@@ -360,11 +479,7 @@ pub fn run_transport<E: Energetics + Clone + Sync>(
     config: &TransportConfig,
     anneal_sweeps: u64,
 ) -> Result<Vec<ReplicaRun>, TransportError> {
-    if !config.lattice_parameter.is_finite() || config.lattice_parameter <= 0.0 {
-        return Err(TransportError::InvalidLatticeParameter(
-            config.lattice_parameter,
-        ));
-    }
+    validate_lattice_parameter(config.lattice_parameter)?;
     let min_samples = match config.fit_method {
         FitMethod::WindowedOls => 2,
         FitMethod::OriginSlope => 1,
@@ -378,6 +493,7 @@ pub fn run_transport<E: Energetics + Clone + Sync>(
     if cr_count >= model.lattice().site_count() {
         return Err(TransportError::Model(FeCrError::TooManyAtoms));
     }
+    check_sample_allocation(config.sample_count)?;
     if anneal_sweeps > 0 {
         let additional = usize::try_from(anneal_sweeps)
             .map_err(|_| FeCrError::SweepAllocation(anneal_sweeps))?;
@@ -462,6 +578,7 @@ pub fn run_composition<E: Energetics + Clone + Sync>(
     run_transport(model, cr_count, seed_base, runs, &config, anneal_sweeps)
 }
 
+/// Ensemble means and standard errors `(mean, se)` of diffusivities, correlation factor `f`, and window drift.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Summary {
     pub vacancy: (f64, f64),
@@ -475,6 +592,7 @@ pub struct Summary {
     pub window_drift_ratio: f64,
 }
 
+/// Reduces replica runs to ensemble `(mean, se)` transport coefficients (`tracer[1]` is `(NaN, NaN)` when `n_cr == 0`).
 pub fn summarize(runs: &[ReplicaRun], n_cr: usize, n_atoms: usize) -> Summary {
     let column = |f: &dyn Fn(&ReplicaEstimate) -> f64| {
         let values: Vec<f64> = runs.iter().map(|r| f(&r.estimate)).collect();

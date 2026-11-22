@@ -351,3 +351,47 @@ fn ols_slope_preserves_accuracy_on_one_ulp_timestamps_and_omits_flat_halves() {
         Err(TransportError::Model(FeCrError::SweepAllocation(u64::MAX)))
     ));
 }
+
+#[test]
+fn transport_validates_extreme_lattice_parameters_allocations_and_slope_scales() {
+    use okrates_core::SampleGrid;
+    use okrates_models::fecr::FeCrError;
+    use okrates_models::fecr_diffusion::{TransportError, ols_slope, sample_fecr_run};
+
+    let model = equal_energy_model();
+    let grid = SampleGrid::from_origin(5.0, 4).unwrap();
+    for bad_a in [1.0e-200, 1.0e200] {
+        let state = model.random_state(8, 1).unwrap();
+        let mut sim = Simulation::new(model.clone(), state, 1);
+        assert!(matches!(
+            sample_fecr_run(&mut sim, &grid, bad_a, None),
+            Err(TransportError::InvalidLatticeParameter(a)) if a == bad_a
+        ));
+        let cfg = TransportConfig::windowed(1.0, 5.0, 4, bad_a);
+        assert!(matches!(
+            run_transport(&model, 8, 1, 2, &cfg, 0),
+            Err(TransportError::InvalidLatticeParameter(a)) if a == bad_a
+        ));
+    }
+
+    let huge_samples = TransportConfig::windowed(1.0, 5.0, usize::MAX, 1.0);
+    assert!(matches!(
+        run_transport(&model, 8, 1, 2, &huge_samples, 0),
+        Err(TransportError::Model(FeCrError::SampleAllocation(
+            usize::MAX
+        )))
+    ));
+
+    let tiny_t = [1.0e-170, 2.0e-170, 3.0e-170];
+    let tiny_v = [2.0e-170, 4.0e-170, 6.0e-170];
+    assert!((origin_slope(&tiny_t, &tiny_v) - 2.0).abs() <= 1e-12);
+    assert!((ols_slope(&tiny_t, &tiny_v) - 2.0).abs() <= 1e-12);
+
+    let huge_t = [1.0e190, 2.0e190, 3.0e190];
+    let mod_v = [10.0, 20.0, 30.0];
+    assert!(((origin_slope(&huge_t, &mod_v) - 1.0e-189) / 1.0e-189).abs() <= 1e-12);
+    assert!(((ols_slope(&huge_t, &mod_v) - 1.0e-189) / 1.0e-189).abs() <= 1e-12);
+
+    assert!(ols_slope(&[5.0, 5.0], &[1.0, 2.0]).is_nan());
+    assert!(origin_slope(&[0.0, 0.0], &[0.0, 0.0]).is_nan());
+}

@@ -14,6 +14,7 @@ use okrates_core::{
 use crate::bcc::{BccLattice, DISPLACEMENTS};
 use crate::vacancy::BOLTZMANN_EV_PER_K;
 
+/// Lattice site occupant in BCC Fe–Cr models (`Fe = 0`, `Cr = 1`, `Vacancy = 2`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Species {
     Fe,
@@ -309,6 +310,7 @@ impl Energetics for PairEnergetics {
     }
 }
 
+/// Nearest-neighbour vacancy exchange along `DISPLACEMENTS[direction]` (`0..8`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FeCrJump {
     pub direction: usize,
@@ -384,6 +386,7 @@ impl FeCrState {
     }
 }
 
+/// Single-vacancy BCC Fe–Cr KMC model parameterized by [`Energetics`] (`attempt_frequency` in s⁻¹, `temperature_k` in K).
 #[derive(Clone, Debug)]
 pub struct FeCrModel<E: Energetics> {
     lattice: BccLattice,
@@ -768,6 +771,7 @@ impl Checkpointable for FeCrModel<PairEnergetics> {
     }
 }
 
+/// Parameter, state-invariant, barrier-table, or allocation failure in single-vacancy Fe–Cr models.
 #[derive(Clone, Debug, PartialEq)]
 pub enum FeCrError {
     NonFinite,
@@ -789,6 +793,7 @@ pub enum FeCrError {
     BarrierTable(String),
     UnsupportedEquilibration(&'static str),
     SweepAllocation(u64),
+    SampleAllocation(usize),
 }
 
 impl fmt::Display for FeCrError {
@@ -836,6 +841,9 @@ impl fmt::Display for FeCrError {
             Self::UnsupportedEquilibration(msg) => write!(f, "equilibration unsupported: {msg}"),
             Self::SweepAllocation(sweeps) => {
                 write!(f, "cannot allocate anneal trace for {sweeps} sweeps")
+            }
+            Self::SampleAllocation(count) => {
+                write!(f, "cannot allocate sample buffer for {count} samples")
             }
         }
     }

@@ -9,6 +9,7 @@ use okrates_core::{
 
 use crate::bcc::{BccLattice, DISPLACEMENTS};
 
+/// Site-occupancy lookup and unwrapped per-vacancy displacements (in `a/2` units) for [`MultiVacancyDiffusion`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MultiVacancyState {
     site_vacancy: Vec<Option<usize>>,

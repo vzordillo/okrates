@@ -746,3 +746,30 @@ fn barrier_floor_evaluations_and_is_raw_barrier_floored_distinguish_candidates()
     assert_eq!(energetics.barrier_floor_evaluations(), 0);
     assert_eq!(energetics.floor_activations(), 0);
 }
+
+#[test]
+fn high_temperature_avoids_ln1p_cancellation_and_rejects_overflow() {
+    let hi = Martinez2012::new(1.0e19).unwrap();
+    for row in hi.saddle_interactions() {
+        for g in row {
+            assert!(g.is_finite(), "non-finite saddle interaction {g}");
+        }
+    }
+    let m_hi = FeCrModel::new(BccLattice::new([3, 3, 3]).unwrap(), hi, NU, 1.0e19).unwrap();
+    let state = m_hi.random_state(10, 42).unwrap();
+    for d in 0..8 {
+        let b = m_hi.barrier(&state, d);
+        let r = m_hi.rate(&state, d);
+        assert!(b.is_finite() && b >= 0.0, "d={d} b={b}");
+        assert!(r.is_finite() && r >= 0.0, "d={d} r={r}");
+    }
+    let mut sim = Simulation::new(m_hi, state, 1);
+    assert!(matches!(sim.step(), Ok(okrates_core::Step::Fired { .. })));
+
+    for bad_t in [1.0e200, f64::MAX] {
+        assert_eq!(
+            Martinez2012::new(bad_t).err(),
+            Some(FeCrError::Temperature(bad_t))
+        );
+    }
+}

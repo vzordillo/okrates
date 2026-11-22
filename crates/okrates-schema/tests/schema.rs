@@ -343,3 +343,145 @@ fn lossless_barrier_json_and_equilibrium_rate_ratio() {
         Err(BarrierValidationError::InvalidTemperature(0.0))
     ));
 }
+
+#[test]
+fn equilibrium_rate_ratio_rejects_subnormal_kt_underflow_and_exp_overflow() {
+    let rec = BarrierRecord {
+        id: "db_subnormal".to_string(),
+        migrating_species: "Fe".to_string(),
+        env_key: "*".to_string(),
+        forward_barrier_ev: 0.65,
+        reverse_barrier_ev: 0.65,
+        delta_energy_ev: 0.0,
+        attempt_frequency_hz: 1.0e13,
+        reverse_attempt_frequency_hz: None,
+        barrier_std_ev: None,
+        temp_range_k: None,
+        provenance: None,
+    };
+    assert!(matches!(
+        rec.equilibrium_rate_ratio(1.0e-320),
+        Err(BarrierValidationError::InvalidTemperature(t)) if t == 1.0e-320
+    ));
+    let mut pos_res = rec;
+    pos_res.forward_barrier_ev = 0.650_001;
+    assert!(matches!(
+        pos_res.equilibrium_rate_ratio(1.0e-320),
+        Err(BarrierValidationError::InvalidTemperature(t)) if t == 1.0e-320
+    ));
+
+    let overflow_rec = BarrierRecord {
+        id: "db_overflow".to_string(),
+        migrating_species: "Cr".to_string(),
+        env_key: "stiff=1".to_string(),
+        forward_barrier_ev: 0.0,
+        reverse_barrier_ev: 0.612,
+        delta_energy_ev: 0.0,
+        attempt_frequency_hz: 1.0e13,
+        reverse_attempt_frequency_hz: None,
+        barrier_std_ev: None,
+        temp_range_k: None,
+        provenance: None,
+    };
+    assert!(matches!(
+        overflow_rec.equilibrium_rate_ratio(1.0),
+        Err(BarrierValidationError::InvalidTemperature(1.0))
+    ));
+}
+
+#[test]
+fn run_manifest_validate_rejects_invalid_conditions_digests_and_estimator() {
+    let mut comp = BTreeMap::new();
+    comp.insert("Fe".to_string(), 53);
+    comp.insert("Vacancy".to_string(), 1);
+    let mut base = RunManifest::new(
+        "okrates.fecr_martinez2012",
+        b"params",
+        "direct",
+        RngPolicy::chacha12_substreams(7),
+        Conditions {
+            cells: [3, 3, 3],
+            lattice_parameter: 2.8665e-10,
+            temperature_k: 800.0,
+            composition: comp,
+        },
+    );
+    base.estimator = Some(EstimatorSpec {
+        fit_method: "windowed_ols".to_string(),
+        t_equil: 1.0e-8,
+        t_end: 5.0e-8,
+        sample_count: 8,
+        replicas: 4,
+        anneal_sweeps: 0,
+    });
+    assert!(base.validate().is_ok());
+    let valid_val: serde_json::Value =
+        serde_json::from_str(&base.to_json_pretty().unwrap()).unwrap();
+
+    let mut cases: Vec<serde_json::Value> = Vec::new();
+    let mut push_mut = |f: &dyn Fn(&mut serde_json::Value)| {
+        let mut v = valid_val.clone();
+        f(&mut v);
+        cases.push(v);
+    };
+    push_mut(&|v| v["conditions"]["cells"] = serde_json::json!([0, 3, 3]));
+    push_mut(&|v| v["conditions"]["lattice_parameter"] = serde_json::json!(0.0));
+    push_mut(&|v| v["conditions"]["temperature_k"] = serde_json::json!(0.0));
+    push_mut(&|v| v["conditions"]["composition"] = serde_json::json!({}));
+    push_mut(&|v| v["params_sha256"] = serde_json::json!("not-a-sha256"));
+    push_mut(&|v| v["barrier_set_sha256"] = serde_json::json!("1234"));
+    push_mut(&|v| v["parent_checkpoint_sha256"] = serde_json::json!("zzzz"));
+    push_mut(&|v| v["estimator"]["t_end"] = serde_json::json!(1.0e-8));
+    push_mut(&|v| v["estimator"]["sample_count"] = serde_json::json!(1));
+    push_mut(&|v| v["estimator"]["replicas"] = serde_json::json!(0));
+    push_mut(&|v| v["model_id"] = serde_json::json!("   "));
+
+    for bad in cases {
+        assert!(
+            matches!(
+                RunManifest::from_json(&bad.to_string()),
+                Err(ManifestError::InvalidField { .. })
+            ),
+            "accepted invalid manifest: {bad}"
+        );
+    }
+
+    let mut nan_manifest = base;
+    nan_manifest.conditions.temperature_k = f64::NAN;
+    assert!(matches!(
+        nan_manifest.validate(),
+        Err(ManifestError::InvalidField {
+            field: "conditions.temperature_k",
+            ..
+        })
+    ));
+}
+
+#[test]
+fn export_aiida_qe_rejects_attempt_frequency_underflowing_in_thz() {
+    let set = BarrierSet::new(
+        "tiny-hz",
+        1e-12,
+        vec![BarrierRecord {
+            id: "subnormal_thz".to_string(),
+            migrating_species: "Fe".to_string(),
+            env_key: "*".to_string(),
+            forward_barrier_ev: 0.5,
+            reverse_barrier_ev: 0.5,
+            delta_energy_ev: 0.0,
+            attempt_frequency_hz: 1.0e-315,
+            reverse_attempt_frequency_hz: None,
+            barrier_std_ev: None,
+            temp_range_k: None,
+            provenance: None,
+        }],
+    )
+    .unwrap();
+    assert!(export_pymatgen_vasp_json(&set).is_ok());
+    assert!(matches!(
+        export_aiida_qe_json(&set, "uuid-underflow"),
+        Err(AdapterError::Validation(
+            BarrierValidationError::InvalidAttemptFrequency { id, value_hz }
+        )) if id == "subnormal_thz" && value_hz == 1.0e-315
+    ));
+}

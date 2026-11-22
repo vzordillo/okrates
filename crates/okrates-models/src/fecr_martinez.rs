@@ -169,10 +169,12 @@ fn cp_integrals(theta: f64, linear: f64, t: f64) -> (f64, f64) {
         (0.0, 0.0)
     } else {
         let e = u.exp_m1();
-        (
-            3.0 * k * theta / e,
-            3.0 * k * (u / e - (-(-u).exp()).ln_1p()),
-        )
+        let ln_term = if u < 1e-3 {
+            (-(-u).exp_m1()).ln()
+        } else {
+            (-(-u).exp()).ln_1p()
+        };
+        (3.0 * k * theta / e, 3.0 * k * (u / e - ln_term))
     };
     (
         einstein_h + linear * k * t * t / 2.0,
@@ -209,6 +211,7 @@ fn region(lattice: &BccLattice, sites: &[usize]) -> Vec<usize> {
     out
 }
 
+/// Temperature- and local-concentration-dependent M12 1NN/2NN pair energetics (energies in eV, rates in s⁻¹).
 #[derive(Clone, Debug)]
 pub struct Martinez2012 {
     temperature_k: f64,
@@ -262,6 +265,7 @@ impl Martinez2012 {
         }
         let t = temperature_k;
         let k = BOLTZMANN_EV_PER_K;
+        let kt = t * k;
         let gibbs = |h0: f64, theta: f64, linear: f64| {
             let (ih, is) = cp_integrals(theta, linear, t);
             h0 + ih - t * is
@@ -271,8 +275,8 @@ impl Martinez2012 {
             2.0 * gibbs(H0_CR, CP_THETA_CR, CP_LINEAR_CR) / 11.0,
         ];
         let g_av = [
-            (DHF_V_FE - t * k * DSF_V_FE) / 11.0 + g_aa[0] / 2.0,
-            (DHF_V_CR - t * k * DSF_V_CR) / 11.0 + g_aa[1] / 2.0,
+            (DHF_V_FE - kt * DSF_V_FE) / 11.0 + g_aa[0] / 2.0,
+            (DHF_V_CR - kt * DSF_V_CR) / 11.0 + g_aa[1] / 2.0,
         ];
         let omega_scale = (1.0 - t / THETA_K) / 11.0;
         let mid_aa = 0.5 * (g_aa[0] + g_aa[1]);
@@ -292,6 +296,15 @@ impl Martinez2012 {
             floor_activations: std::sync::Arc::default(),
         };
         model.fit_saddle();
+        if !kt.is_finite()
+            || !omega_scale.is_finite()
+            || model.g_aa.iter().any(|v| !v.is_finite())
+            || model.g_av.iter().any(|v| !v.is_finite())
+            || model.fe_cr_bond_table.iter().any(|v| !v.is_finite())
+            || model.saddle.iter().flatten().any(|v| !v.is_finite())
+        {
+            return Err(FeCrError::Temperature(temperature_k));
+        }
         Ok(model)
     }
 
