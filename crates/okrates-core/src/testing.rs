@@ -100,15 +100,16 @@ pub fn chi2_upper_quantile(df: usize, alpha: f64) -> f64 {
     0.5 * (lo + hi)
 }
 
+/// Pearson chi-square goodness-of-fit statistic `sum_i (O_i - N p_i)^2 / (N p_i)` (`+inf` if `O_i > 0` where `p_i == 0`).
 pub fn chi2_statistic(observed: &[u64], expected_probs: &[f64]) -> f64 {
     assert!(
         !observed.is_empty(),
         "chi2_statistic requires non-empty bins"
     );
     assert_eq!(observed.len(), expected_probs.len());
-    let total_u64: u64 = observed.iter().sum();
+    let total_u128: u128 = observed.iter().copied().map(u128::from).sum();
     assert!(
-        total_u64 > 0,
+        total_u128 > 0,
         "chi2_statistic requires positive total count"
     );
     let prob_sum: f64 = expected_probs.iter().sum();
@@ -116,7 +117,7 @@ pub fn chi2_statistic(observed: &[u64], expected_probs: &[f64]) -> f64 {
         expected_probs.iter().all(|&p| p.is_finite() && p >= 0.0) && (prob_sum - 1.0).abs() <= 1e-9,
         "expected_probs must be non-negative and sum to 1 (sum={prob_sum})"
     );
-    let total = total_u64 as f64;
+    let total = total_u128 as f64;
     observed
         .iter()
         .zip(expected_probs)
@@ -484,13 +485,14 @@ pub fn mat_exp(m: &[Vec<f64>]) -> Vec<Vec<f64>> {
     let s2 = (scale_exp - s1 as u32).min(1022) as i32;
     let f1 = 0.5_f64.powi(s1);
     let f2 = 0.5_f64.powi(s2);
-    let pre = if max_entry > 1e290 {
-        f64::MIN_POSITIVE
-    } else {
-        1.0
-    };
     let zero_row_sums = m.iter().enumerate().all(|(i, row)| {
         row[i] <= 0.0 && {
+            let row_max = row.iter().fold(0.0_f64, |acc, &v| acc.max(v.abs()));
+            let pre = if row_max > 1e290 {
+                f64::MIN_POSITIVE
+            } else {
+                1.0
+            };
             let mut off = Dd::ZERO;
             let mut nonneg = true;
             for (j, &v) in row.iter().enumerate() {

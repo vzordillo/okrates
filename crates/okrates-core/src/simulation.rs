@@ -13,12 +13,14 @@ use crate::model::Model;
 use crate::rate::RateError;
 use crate::rng::KmcRng;
 
+/// Outcome of a single BKL transition attempt (`dt` in inverse rate units; `Absorbed` when total rate is `0`).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Step<E> {
     Fired { event: E, dt: f64 },
     Absorbed,
 }
 
+/// Simulation failure leaving engine state, clock, step counter, RNG, and sum-tree weights rolled back.
 #[derive(Debug)]
 pub enum SimError<ME> {
     InvalidRate { index: usize, source: RateError },
@@ -69,6 +71,7 @@ impl<ME: Error + 'static> Error for SimError<ME> {
     }
 }
 
+/// Executed step count, final compensated simulation time, and absorption flag from `run`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RunSummary {
     pub steps: u64,
@@ -114,6 +117,15 @@ impl<M: Model> Simulation<M> {
 
     pub fn steps(&self) -> u64 {
         self.engine.steps()
+    }
+
+    pub fn into_state(self) -> M::State {
+        self.engine.into_state()
+    }
+
+    /// Consumes the simulation and returns `(model, state, clock, steps)`.
+    pub fn into_parts(self) -> (M, M::State, Clock, u64) {
+        self.engine.into_parts()
     }
 
     /// Validates active rates without advancing RNG, clock, or step count; returns `Ok(true)` if absorbed.

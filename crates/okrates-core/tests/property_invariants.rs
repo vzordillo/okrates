@@ -345,12 +345,20 @@ fn checkpoint_decoder_never_panics_or_ooms_on_mutated_and_hostile_bytes() {
             let pos = rng.index(mutated.len());
             mutated[pos] ^= (1 + rng.index(255)) as u8;
         }
+        let comp = f64::from_bits(u64::from_le_bytes(mutated[28..36].try_into().unwrap()));
+        let canonical_comp = !(comp == 0.0 && comp.is_sign_negative());
         if let Ok(mut resumed) = Simulation::resume(model.clone(), &mutated) {
+            if canonical_comp {
+                assert_eq!(resumed.checkpoint(), mutated);
+            }
             // Any accepted checkpoint must still satisfy valid node & clock invariants and step cleanly.
             assert!(*resumed.state() < model.node_count());
             assert!(resumed.step().is_ok());
         }
         if let Ok(mut resumed) = IncrementalSimulation::resume(model.clone(), &mutated) {
+            if canonical_comp {
+                assert_eq!(resumed.checkpoint(), mutated);
+            }
             assert!(*resumed.state() < model.node_count());
             assert!(resumed.step().is_ok());
         }
@@ -366,4 +374,59 @@ fn checkpoint_decoder_never_panics_or_ooms_on_mutated_and_hostile_bytes() {
         Simulation::resume(model, b"short"),
         Err(CheckpointError::Truncated)
     ));
+}
+
+#[test]
+fn catalog_and_sum_tree_selectors_handle_empty_and_out_of_domain_inputs() {
+    let walk = GraphRandomWalk::new(vec![vec![]]).unwrap();
+    let mut empty_direct: DirectCatalog<Hop> = DirectCatalog::new();
+    let sel =
+        <DirectCatalog<Hop> as CatalogBackend<GraphRandomWalk>>::select(&empty_direct, 0.5, 1.0);
+    assert_eq!(sel, 0);
+    let mut state = 0_usize;
+    assert!(matches!(
+        empty_direct.apply_and_update(&walk, &mut state, sel),
+        Err(SimError::InvalidSlot {
+            slot: 0,
+            slot_count: 0
+        })
+    ));
+
+    assert_eq!(SumTree::new(&[]).select(0.5), 0);
+    assert_eq!(SumTree::new(&[0.0, 0.0]).select(0.5), 0);
+
+    let tree = SumTree::new(&[0.0, 1.0, 0.0]);
+    for u in [
+        -0.5,
+        -0.0,
+        0.0,
+        1.0,
+        1.5,
+        f64::NEG_INFINITY,
+        f64::INFINITY,
+        f64::NAN,
+    ] {
+        assert_eq!(tree.select(u), 1, "u={u}");
+    }
+}
+
+#[test]
+fn direct_catalog_clears_entries_after_step_and_into_parts_preserves_state() {
+    let model = GraphRandomWalk::new(vec![vec![(1, 2.0), (1, 3.0)], vec![]]).unwrap();
+    let mut sim = Simulation::new(model.clone(), 0, 11);
+    assert!(matches!(sim.step().unwrap(), Step::Fired { .. }));
+    assert!(sim.engine().catalog().is_empty());
+    assert_eq!(sim.engine().catalog().len(), 0);
+    assert!(sim.engine().catalog().allocated_bytes() > 0);
+
+    let expected_state = *sim.state();
+    let expected_clock = sim.clock();
+    let (_, state, clock, steps) = sim.into_parts();
+    assert_eq!(state, expected_state);
+    assert_eq!(clock, expected_clock);
+    assert_eq!(steps, 1);
+
+    let mut sim2 = Simulation::new(model, 0, 11);
+    sim2.step().unwrap();
+    assert_eq!(sim2.into_state(), expected_state);
 }

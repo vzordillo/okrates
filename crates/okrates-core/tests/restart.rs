@@ -178,3 +178,56 @@ fn invalid_state_is_rejected() {
         CheckpointError::InvalidState(_)
     ));
 }
+
+#[test]
+fn overflowing_rng_word_pos_is_rejected() {
+    use okrates_core::IncrementalSimulation;
+
+    let mut bytes = good_bytes();
+    let overflow_pos: u128 = 1_u128 << 68;
+    bytes[76..92].copy_from_slice(&overflow_pos.to_le_bytes());
+    assert!(matches!(
+        Simulation::resume(ring(), &bytes),
+        Err(CheckpointError::InvalidState(_))
+    ));
+    assert!(matches!(
+        IncrementalSimulation::resume(ring(), &bytes),
+        Err(CheckpointError::InvalidState(_))
+    ));
+}
+
+#[test]
+fn nonzero_rng_stream_round_trips_across_direct_and_incremental() {
+    use okrates_core::{IncrementalSimulation, KmcRng};
+
+    let mut direct_ref = Simulation::with_rng(ring(), 0, KmcRng::with_stream(SEED, 5));
+    let mut stream0_ref = Simulation::with_rng(ring(), 0, KmcRng::with_stream(SEED, 0));
+    let expected_direct = advance(&mut direct_ref, 40);
+    let stream0_traj = advance(&mut stream0_ref, 40);
+    assert_ne!(expected_direct, stream0_traj);
+
+    let mut direct_part = Simulation::with_rng(ring(), 0, KmcRng::with_stream(SEED, 5));
+    let mut direct_got = advance(&mut direct_part, 17);
+    let direct_ckpt = direct_part.checkpoint();
+    let mut direct_resumed = Simulation::resume(ring(), &direct_ckpt).unwrap();
+    direct_got.extend(advance(&mut direct_resumed, 23));
+    assert_eq!(direct_got, expected_direct);
+    assert_eq!(direct_resumed.checkpoint(), direct_ref.checkpoint());
+
+    let mut inc_ref =
+        IncrementalSimulation::with_rng(ring(), 0, KmcRng::with_stream(SEED, 5)).unwrap();
+    for _ in 0..40 {
+        inc_ref.step().unwrap();
+    }
+    let mut inc_part =
+        IncrementalSimulation::with_rng(ring(), 0, KmcRng::with_stream(SEED, 5)).unwrap();
+    for _ in 0..17 {
+        inc_part.step().unwrap();
+    }
+    let inc_ckpt = inc_part.checkpoint();
+    let mut inc_resumed = IncrementalSimulation::resume(ring(), &inc_ckpt).unwrap();
+    for _ in 0..23 {
+        inc_resumed.step().unwrap();
+    }
+    assert_eq!(inc_resumed.checkpoint(), inc_ref.checkpoint());
+}

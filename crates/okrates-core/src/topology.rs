@@ -7,6 +7,7 @@ use crate::incremental::IncrementalModel;
 use crate::model::{Model, ReversibleModel};
 use crate::rate::RateError;
 
+/// Bounds, capacity, rate-validity, or root-sum overflow failure on [`crate::SumTree`] slots.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SlotError {
     OutOfRange { slot: usize, slot_count: usize },

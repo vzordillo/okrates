@@ -581,3 +581,108 @@ fn coupled_model_with_rate_dependencies_and_parity_checker() {
     )
     .unwrap();
 }
+
+#[test]
+fn sum_tree_catalog_rejects_overflowing_initial_and_resumed_totals() {
+    use okrates_core::CheckpointError;
+    use std::convert::Infallible;
+
+    #[derive(Clone, Copy)]
+    struct OverflowOnFlagModel;
+
+    impl Model for OverflowOnFlagModel {
+        type State = bool;
+        type Event = usize;
+        type Error = Infallible;
+
+        fn enumerate_events(&self, state: &bool, emit: &mut dyn FnMut(usize, f64)) {
+            let r = if *state { f64::MAX } else { 1.0 };
+            emit(0, r);
+            emit(1, r);
+        }
+
+        fn apply(&self, _: &mut bool, _: &usize) -> Result<(), Infallible> {
+            Ok(())
+        }
+    }
+
+    impl ReversibleModel for OverflowOnFlagModel {
+        type Undo = ();
+
+        fn apply_reversible(&self, _: &mut bool, _: &usize) -> Result<(), Infallible> {
+            Ok(())
+        }
+
+        fn undo(&self, _: &mut bool, _: ()) {}
+    }
+
+    impl IncrementalModel for OverflowOnFlagModel {
+        fn slot_count(&self, _: &bool) -> usize {
+            2
+        }
+
+        fn slot_rate(&self, state: &bool, _: usize) -> f64 {
+            if *state { f64::MAX } else { 1.0 }
+        }
+
+        fn slot_event(&self, _: &bool, slot: usize) -> usize {
+            slot
+        }
+
+        fn affected_slots(&self, _: &bool, _: &usize, out: &mut Vec<usize>) {
+            out.extend([0, 1]);
+        }
+    }
+
+    impl Checkpointable for OverflowOnFlagModel {
+        const MODEL_ID: &'static str = "test.overflow_on_flag";
+
+        fn encode_params(&self, _: &mut Vec<u8>) {}
+
+        fn encode_state(&self, state: &bool, out: &mut Vec<u8>) {
+            out.push(u8::from(*state));
+        }
+
+        fn decode_state(&self, bytes: &[u8]) -> Result<bool, Box<dyn Error + Send + Sync>> {
+            match bytes {
+                [0] => Ok(false),
+                [1] => Ok(true),
+                _ => Err("invalid bool state".into()),
+            }
+        }
+    }
+
+    assert!(matches!(
+        IncrementalSimulation::new(OverflowOnFlagModel, true, 1),
+        Err(SimError::TotalRateNotFinite)
+    ));
+
+    let valid = IncrementalSimulation::new(OverflowOnFlagModel, false, 1).unwrap();
+    let mut ckpt = valid.checkpoint();
+    *ckpt.last_mut().unwrap() = 1;
+    assert!(matches!(
+        IncrementalSimulation::resume(OverflowOnFlagModel, &ckpt),
+        Err(CheckpointError::InvalidState(_))
+    ));
+}
+
+#[test]
+fn sum_tree_catalog_allocated_bytes_and_into_parts() {
+    let mut sim = IncrementalSimulation::new(star(), 0, 7).unwrap();
+    let tree_only = std::mem::size_of_val(sim.tree().nodes());
+    assert_eq!(sim.engine().catalog().allocated_bytes(), tree_only);
+    sim.step().unwrap();
+    assert!(sim.engine().catalog().allocated_bytes() > tree_only);
+
+    let expected_state = *sim.state();
+    let expected_clock = sim.clock();
+    let expected_steps = sim.steps();
+    let (_, state, clock, steps) = sim.into_parts();
+    assert_eq!(state, expected_state);
+    assert_eq!(clock, expected_clock);
+    assert_eq!(steps, expected_steps);
+
+    let mut sim2 = IncrementalSimulation::new(star(), 0, 7).unwrap();
+    sim2.step().unwrap();
+    assert_eq!(sim2.into_state(), expected_state);
+}

@@ -754,3 +754,18 @@ fn direct_catalog_clears_partial_state_on_validation_error() {
     ));
     assert!(catalog.is_empty());
 }
+
+#[test]
+fn chi2_u128_sum_and_mat_exp_per_row_scaling() {
+    assert_eq!(chi2_statistic(&[u64::MAX, u64::MAX], &[0.5, 0.5]), 0.0);
+
+    // Row 0 exceeds 1e290 (`pre = MIN_POSITIVE`), while row 2 has non-zero sum `2^-53` that would
+    // underflow to `0.0` under a global `MIN_POSITIVE` pre-scaler and falsely trigger zero-row-sum anchoring.
+    let d = 2.0_f64.powi(-53);
+    let exp_m = mat_exp(&[
+        vec![-2e290, 2e290, 0.0],
+        vec![0.0, 0.0, 0.0],
+        vec![0.0, d, 0.0],
+    ]);
+    assert_eq!(exp_m[2][2], 1.0);
+}

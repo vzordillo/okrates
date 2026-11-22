@@ -57,3 +57,30 @@ fn results_are_identical_for_one_and_four_threads() {
     }
     assert_eq!(sum_one.to_bits(), sum_four.to_bits());
 }
+
+#[test]
+fn run_ensemble_is_identical_for_one_and_four_threads() {
+    use okrates_core::{StreamRole, run_ensemble};
+
+    let run_pool = |threads: usize| -> Vec<Outcome> {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap();
+        pool.install(|| {
+            assert_eq!(thread_count(), threads);
+            run_ensemble(u64::MAX, 64, |ctx| {
+                let mut init_rng = ctx.rng(StreamRole::InitialState);
+                let start = init_rng.index(6);
+                let mut sim = Simulation::with_rng(star(), start, ctx.rng(StreamRole::Dynamics));
+                sim.run(100).unwrap();
+                (*sim.state(), sim.time().to_bits(), sim.steps())
+            })
+        })
+    };
+
+    let one = run_pool(1);
+    let four = run_pool(4);
+    assert_eq!(one.len(), 64);
+    assert_eq!(one, four);
+}
