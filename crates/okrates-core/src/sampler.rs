@@ -16,6 +16,7 @@ pub enum AbsorptionPolicy {
     HoldFinal,
 }
 
+/// Invalid bounds, empty count, negative timestamp, or non-monotone ordering in [`SampleGrid`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum GridError {
     NonFiniteBounds { t_start: f64, t_end: f64 },
@@ -173,6 +174,7 @@ impl SampleGrid {
     }
 }
 
+/// Failure during [`sample_trajectory`], reporting completed step count and simulation time.
 #[derive(Debug)]
 pub enum SamplingError<ME> {
     Grid(GridError),
@@ -240,6 +242,7 @@ impl<ME> From<GridError> for SamplingError<ME> {
     }
 }
 
+/// Right-continuous observations at `times` paired with total and in-window jump counts.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SampledTrajectory<T> {
     pub times: Vec<f64>,
@@ -253,6 +256,7 @@ pub struct SampledTrajectory<T> {
     pub steps_in_window: u64,
 }
 
+/// Single-step result alias for [`TrajectorySource::step_observing`].
 pub type ModelStepResult<M> = Result<Step<<M as Model>::Event>, SimError<<M as Model>::Error>>;
 
 /// Stepping interface shared by [`Engine`], [`Simulation`], and [`IncrementalSimulation`].

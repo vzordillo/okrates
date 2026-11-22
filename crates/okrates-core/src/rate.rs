@@ -32,6 +32,7 @@ impl Rate {
     }
 }
 
+/// Rejection reason when constructing a [`Rate`] (`NaN`, infinite, or negative).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum RateError {
     NaN,

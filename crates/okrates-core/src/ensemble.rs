@@ -9,6 +9,7 @@ use rayon::prelude::*;
 
 use crate::rng::{KmcRng, StreamRole};
 
+/// Output of replica `id` (`0..count`) paired with its additive seed `base_seed + id`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Replica<T> {
     pub id: u64,
@@ -29,6 +30,7 @@ impl ReplicaContext {
     }
 }
 
+/// Overflow when computing additive replica seeds `base_seed + id` in [`run_replicas`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EnsembleError {
     SeedOverflow { base_seed: u64, count: u64 },
@@ -47,10 +49,12 @@ impl fmt::Display for EnsembleError {
 
 impl std::error::Error for EnsembleError {}
 
+/// Checked additive seed `base_seed + id` (`None` on `u64` overflow).
 pub fn replica_seed(base_seed: u64, id: u64) -> Option<u64> {
     base_seed.checked_add(id)
 }
 
+/// Active worker thread count in the current Rayon pool.
 pub fn thread_count() -> usize {
     rayon::current_num_threads()
 }

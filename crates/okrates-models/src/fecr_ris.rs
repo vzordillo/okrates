@@ -333,9 +333,11 @@ impl DumbbellParams {
     }
 }
 
+/// Geometry, sink planes, temperature, dose rate, and fixed defect-pool capacity for [`FeCrRis`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct FeCrRisParams {
-    /// Conventional cells per axis (each at least 6).
+    /// Conventional cells per axis (each at least 6; at `[6, 6, 6]`, the 10-step `⟨111⟩` creation
+    /// chain wraps to `∓(2, 2, 2)`, `|o|² = 12`, outside [`RC_OFFSETS`] shells `|o|² <= 11`).
     pub cells: [usize; 3],
     /// Sink plane `x` positions in half-lattice units (`[0, 2·cells[0])`).
     pub sink_planes: Vec<i64>,
@@ -358,6 +360,7 @@ pub struct FeCrRisParams {
     pub dumbbell: DumbbellParams,
 }
 
+/// Lattice-site occupancy state in [`FeCrRisState`] (substitutional atom or point defect).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cell {
     Fe,
@@ -366,6 +369,7 @@ pub enum Cell {
     Dumbbell,
 }
 
+/// Slot entry in the fixed-capacity defect pool (`0..capacity`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Record {
     Empty,
@@ -383,6 +387,7 @@ pub enum Record {
     },
 }
 
+/// Live vacancy or `⟨110⟩` interstitial dumbbell for explicit state construction and inspection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Defect {
     Vacancy {
@@ -426,6 +431,7 @@ impl From<Defect> for Record {
     }
 }
 
+/// Parameter, defect-placement, pool-capacity, or invariant failure in [`FeCrRis`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum FeCrRisError {
     Lattice(LatticeError),
@@ -599,6 +605,7 @@ impl RecordFloorCache {
 
 type DerivedTables = (Vec<u8>, Vec<usize>, Vec<u32>);
 
+/// Lattice occupancy, fixed-capacity defect pool, sink reservoir, and defect counters for [`FeCrRis`].
 #[derive(Clone, Debug)]
 pub struct FeCrRisState {
     cells: Vec<Cell>,

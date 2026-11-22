@@ -7,6 +7,7 @@ use crate::clock::Clock;
 use crate::model::Model;
 use crate::rng::KmcRng;
 
+/// Binary checkpoint format version (`2`, encoding TwoSum clock compensation).
 pub const SCHEMA_VERSION: u32 = 2;
 
 pub(crate) const MAGIC: &[u8; 8] = b"OKRCKPT\0";
@@ -23,6 +24,7 @@ pub trait Checkpointable: Model {
     fn decode_state(&self, bytes: &[u8]) -> Result<Self::State, Box<dyn Error + Send + Sync>>;
 }
 
+/// Framing, schema-version, clock, RNG, or model-state validation failure during checkpoint decode.
 #[derive(Debug)]
 pub enum CheckpointError {
     BadMagic,
@@ -123,7 +125,8 @@ pub(crate) fn encode<M: Checkpointable>(
     state: &M::State,
 ) -> Vec<u8> {
     let (seed, stream, word_pos) = rng.export_state();
-    let mut out = Vec::new();
+    let id = M::MODEL_ID.as_bytes();
+    let mut out = Vec::with_capacity(112 + id.len());
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&SCHEMA_VERSION.to_le_bytes());
     out.extend_from_slice(&steps.to_le_bytes());
@@ -132,17 +135,18 @@ pub(crate) fn encode<M: Checkpointable>(
     out.extend_from_slice(&seed);
     out.extend_from_slice(&stream.to_le_bytes());
     out.extend_from_slice(&word_pos.to_le_bytes());
-    let id = M::MODEL_ID.as_bytes();
     out.extend_from_slice(&(id.len() as u32).to_le_bytes());
     out.extend_from_slice(id);
-    let mut params = Vec::new();
-    model.encode_params(&mut params);
-    out.extend_from_slice(&(params.len() as u64).to_le_bytes());
-    out.extend_from_slice(&params);
-    let mut state_bytes = Vec::new();
-    model.encode_state(state, &mut state_bytes);
-    out.extend_from_slice(&(state_bytes.len() as u64).to_le_bytes());
-    out.extend_from_slice(&state_bytes);
+
+    let mut scratch = Vec::new();
+    model.encode_params(&mut scratch);
+    out.extend_from_slice(&(scratch.len() as u64).to_le_bytes());
+    out.extend_from_slice(&scratch);
+
+    scratch.clear();
+    model.encode_state(state, &mut scratch);
+    out.extend_from_slice(&(scratch.len() as u64).to_le_bytes());
+    out.extend_from_slice(&scratch);
     out
 }
 
@@ -185,14 +189,15 @@ pub(crate) fn decode<M: Checkpointable>(
     if params != expected {
         return Err(CheckpointError::ParamsMismatch);
     }
+    let rng = KmcRng::from_state(seed, stream, word_pos);
+    if rng.export_state().2 != word_pos {
+        return Err(CheckpointError::InvalidState(
+            format!("checkpoint RNG word position {word_pos} exceeds ChaCha12 capacity").into(),
+        ));
+    }
     let state = model
         .decode_state(state_bytes)
         .map_err(CheckpointError::InvalidState)?;
 
-    Ok((
-        steps,
-        clock,
-        KmcRng::from_state(seed, stream, word_pos),
-        state,
-    ))
+    Ok((steps, clock, rng, state))
 }

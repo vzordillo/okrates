@@ -105,6 +105,7 @@ impl Clock {
     }
 }
 
+/// Non-positive/non-finite increment, overflow, TwoSum underflow stagnation, or non-canonical checkpoint state.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ClockError {
     InvalidIncrement(f64),

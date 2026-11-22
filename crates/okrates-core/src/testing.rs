@@ -100,15 +100,16 @@ pub fn chi2_upper_quantile(df: usize, alpha: f64) -> f64 {
     0.5 * (lo + hi)
 }
 
+/// Pearson chi-square goodness-of-fit statistic `sum_i (O_i - N p_i)^2 / (N p_i)` (`+inf` if `O_i > 0` where `p_i == 0`).
 pub fn chi2_statistic(observed: &[u64], expected_probs: &[f64]) -> f64 {
     assert!(
         !observed.is_empty(),
         "chi2_statistic requires non-empty bins"
     );
     assert_eq!(observed.len(), expected_probs.len());
-    let total_u64: u64 = observed.iter().sum();
+    let total_u128: u128 = observed.iter().copied().map(u128::from).sum();
     assert!(
-        total_u64 > 0,
+        total_u128 > 0,
         "chi2_statistic requires positive total count"
     );
     let prob_sum: f64 = expected_probs.iter().sum();
@@ -116,7 +117,7 @@ pub fn chi2_statistic(observed: &[u64], expected_probs: &[f64]) -> f64 {
         expected_probs.iter().all(|&p| p.is_finite() && p >= 0.0) && (prob_sum - 1.0).abs() <= 1e-9,
         "expected_probs must be non-negative and sum to 1 (sum={prob_sum})"
     );
-    let total = total_u64 as f64;
+    let total = total_u128 as f64;
     observed
         .iter()
         .zip(expected_probs)
@@ -406,8 +407,11 @@ fn dd_mat_mul(a: &[Vec<Dd>], b: &[Vec<Dd>]) -> Vec<Vec<Dd>> {
     out
 }
 
-fn reanchor_zero_row_sums(m: &mut [Vec<Dd>]) {
-    for (i, row) in m.iter_mut().enumerate() {
+fn reanchor_zero_row_sums(m: &mut [Vec<Dd>], closed_zero_rows: &[bool]) {
+    for (i, (row, &closed)) in m.iter_mut().zip(closed_zero_rows).enumerate() {
+        if !closed {
+            continue;
+        }
         let mut off = Dd::ZERO;
         for (j, &cell) in row.iter().enumerate() {
             if i != j {
@@ -418,10 +422,15 @@ fn reanchor_zero_row_sums(m: &mut [Vec<Dd>]) {
     }
 }
 
-fn expm1_scaled_dd(mut scaled: Vec<Vec<Dd>>, scale_exp: u32, zero_row_sums: bool) -> Vec<Vec<Dd>> {
+fn expm1_scaled_dd(
+    mut scaled: Vec<Vec<Dd>>,
+    scale_exp: u32,
+    closed_zero_rows: &[bool],
+) -> Vec<Vec<Dd>> {
     let n = scaled.len();
-    if zero_row_sums {
-        reanchor_zero_row_sums(&mut scaled);
+    let any_closed = closed_zero_rows.iter().any(|&c| c);
+    if any_closed {
+        reanchor_zero_row_sums(&mut scaled, closed_zero_rows);
     }
     let mut a = scaled.clone();
     let mut term = scaled.clone();
@@ -434,8 +443,8 @@ fn expm1_scaled_dd(mut scaled: Vec<Vec<Dd>>, scale_exp: u32, zero_row_sums: bool
             }
         }
     }
-    if zero_row_sums {
-        reanchor_zero_row_sums(&mut a);
+    if any_closed {
+        reanchor_zero_row_sums(&mut a, closed_zero_rows);
     }
     for _ in 0..scale_exp {
         let sq = dd_mat_mul(&a, &a);
@@ -444,8 +453,8 @@ fn expm1_scaled_dd(mut scaled: Vec<Vec<Dd>>, scale_exp: u32, zero_row_sums: bool
                 a[i][j] = a[i][j].scale_pow2(2.0).add(sq[i][j]);
             }
         }
-        if zero_row_sums {
-            reanchor_zero_row_sums(&mut a);
+        if any_closed {
+            reanchor_zero_row_sums(&mut a, closed_zero_rows);
         }
     }
     a
@@ -484,32 +493,54 @@ pub fn mat_exp(m: &[Vec<f64>]) -> Vec<Vec<f64>> {
     let s2 = (scale_exp - s1 as u32).min(1022) as i32;
     let f1 = 0.5_f64.powi(s1);
     let f2 = 0.5_f64.powi(s2);
-    let pre = if max_entry > 1e290 {
-        f64::MIN_POSITIVE
-    } else {
-        1.0
-    };
-    let zero_row_sums = m.iter().enumerate().all(|(i, row)| {
-        row[i] <= 0.0 && {
-            let mut off = Dd::ZERO;
-            let mut nonneg = true;
-            for (j, &v) in row.iter().enumerate() {
-                if i != j {
-                    if v < 0.0 {
-                        nonneg = false;
-                        break;
+    let mut closed_zero_rows: Vec<bool> = m
+        .iter()
+        .enumerate()
+        .map(|(i, row)| {
+            row[i] <= 0.0 && {
+                let row_max = row.iter().fold(0.0_f64, |acc, &v| acc.max(v.abs()));
+                let pre = if row_max > 1e290 {
+                    f64::MIN_POSITIVE
+                } else {
+                    1.0
+                };
+                let mut off = Dd::ZERO;
+                let mut nonneg = true;
+                for (j, &v) in row.iter().enumerate() {
+                    if i != j {
+                        if v < 0.0 {
+                            nonneg = false;
+                            break;
+                        }
+                        off = off.add(Dd::from_f64(v * pre));
                     }
-                    off = off.add(Dd::from_f64(v * pre));
                 }
+                nonneg && off.add(Dd::from_f64(row[i] * pre)).to_f64() == 0.0
             }
-            nonneg && off.add(Dd::from_f64(row[i] * pre)).to_f64() == 0.0
+        })
+        .collect();
+    loop {
+        let mut changed = false;
+        for i in 0..n {
+            if closed_zero_rows[i]
+                && m[i]
+                    .iter()
+                    .enumerate()
+                    .any(|(j, &v)| v != 0.0 && !closed_zero_rows[j])
+            {
+                closed_zero_rows[i] = false;
+                changed = true;
+            }
         }
-    });
+        if !changed {
+            break;
+        }
+    }
     let scaled: Vec<Vec<Dd>> = m
         .iter()
         .map(|row| row.iter().map(|&v| Dd::from_f64((v * f1) * f2)).collect())
         .collect();
-    let a = expm1_scaled_dd(scaled, scale_exp, zero_row_sums);
+    let a = expm1_scaled_dd(scaled, scale_exp, &closed_zero_rows);
     (0..n)
         .map(|i| {
             (0..n)
@@ -620,7 +651,7 @@ pub fn absorbing_escape_cdf(
             scaled[i][n] = scale_rate(exit_rates[i]);
         }
     }
-    let a = expm1_scaled_dd(scaled, scale_exp, true);
+    let a = expm1_scaled_dd(scaled, scale_exp, &vec![true; m]);
     let mut absorbed = Dd::ZERO;
     for (i, &p0) in initial_dist.iter().enumerate() {
         absorbed = absorbed.add(a[i][n].mul(Dd::from_f64(p0)));

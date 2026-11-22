@@ -57,6 +57,7 @@ pub fn warren_cowley_alpha1(lattice: &BccLattice, occupancy: &[Species]) -> Resu
     Ok(1.0 - p_cr_given_fe / x_cr)
 }
 
+/// Acceptance fraction, final Warren–Cowley `alpha_1`, and tail energy drift from [`KawasakiAnnealer`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AnnealDiagnostics {
     pub acceptance_rate: f64,
@@ -65,6 +66,7 @@ pub struct AnnealDiagnostics {
     pub tail_energy_drift_ev: f64,
 }
 
+/// Final occupancy, per-sweep energy/SRO traces, and summary diagnostics from [`KawasakiAnnealer`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct Anneal {
     pub occupancy: Vec<Species>,

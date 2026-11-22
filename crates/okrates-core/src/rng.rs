@@ -62,7 +62,8 @@ impl KmcRng {
         open01_from_bits(self.inner.next_u64())
     }
 
-    /// Uniform index in `0..len`. Panics if `len == 0`.
+    /// Uniform index in `0..len` on the 52-bit `open01` grid (`len <= 2^52` resolves every integer;
+    /// Panics if `len == 0`).
     pub fn index(&mut self, len: usize) -> usize {
         assert!(len > 0, "cannot sample index from empty range");
         ((self.open01() * len as f64) as usize).min(len - 1)

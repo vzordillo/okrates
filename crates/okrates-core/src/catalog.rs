@@ -81,8 +81,9 @@ pub(crate) fn direct_select(rates: &[Rate], total: f64, u: f64) -> usize {
             return i;
         }
     }
-    // Identical summation order guarantees `acc == total`; fallback handles `target == total` rounding.
-    rates.len() - 1
+    // Identical summation order guarantees `acc == total`; fallback handles `target == total` rounding
+    // and returns `0` on an empty slice so `apply_and_update` reports `InvalidSlot`.
+    rates.len().saturating_sub(1)
 }
 
 impl<M: Model> CatalogBackend<M> for DirectCatalog<M::Event> {
@@ -159,8 +160,10 @@ impl<M: Model> CatalogBackend<M> for DirectCatalog<M::Event> {
             slot_count,
         })?;
         model.apply(state, event_ref).map_err(SimError::Model)?;
-        self.rates.swap_remove(selection);
-        Ok(self.events.swap_remove(selection))
+        let event = self.events.swap_remove(selection);
+        self.events.clear();
+        self.rates.clear();
+        Ok(event)
     }
 }
 
@@ -179,6 +182,8 @@ impl SumTreeCatalog {
 
     pub fn allocated_bytes(&self) -> usize {
         std::mem::size_of_val(self.tree.nodes())
+            + self.scratch.capacity() * std::mem::size_of::<usize>()
+            + self.staged.capacity() * std::mem::size_of::<(usize, f64, f64)>()
     }
 }
 
@@ -209,6 +214,9 @@ impl<M: IncrementalModel> CatalogBackend<M> for SumTreeCatalog {
                     source,
                 })
         })?;
+        if !tree.total().is_finite() {
+            return Err(SimError::TotalRateNotFinite);
+        }
         Ok(Self {
             tree,
             scratch: Vec::new(),
@@ -285,11 +293,33 @@ impl<M: IncrementalModel> CatalogBackend<M> for SumTreeCatalog {
             }
         }
 
-        self.staged.sort_by_key(|&(_, prev, rate)| rate > prev);
-        for (applied, &(affected, _, rate)) in self.staged.iter().enumerate() {
-            if let Err(err) = self.tree.try_set(affected, rate) {
-                for &(prev_slot, prev_rate, _) in self.staged[..applied].iter().rev() {
-                    let _ = self.tree.try_set(prev_slot, prev_rate);
+        // Apply non-increasing updates before increases so intermediate totals never overflow.
+        for (i, &(affected, prev, rate)) in self.staged.iter().enumerate() {
+            if rate <= prev
+                && let Err(err) = self.tree.try_set(affected, rate)
+            {
+                for &(prev_slot, prev_rate, r) in self.staged[..i].iter().rev() {
+                    if r <= prev_rate {
+                        let _ = self.tree.try_set(prev_slot, prev_rate);
+                    }
+                }
+                model.undo(state, undo);
+                return Err(map_slot_error(err));
+            }
+        }
+        for (i, &(affected, prev, rate)) in self.staged.iter().enumerate() {
+            if rate > prev
+                && let Err(err) = self.tree.try_set(affected, rate)
+            {
+                for &(prev_slot, prev_rate, r) in self.staged[..i].iter().rev() {
+                    if r > prev_rate {
+                        let _ = self.tree.try_set(prev_slot, prev_rate);
+                    }
+                }
+                for &(prev_slot, prev_rate, r) in self.staged.iter().rev() {
+                    if r <= prev_rate {
+                        let _ = self.tree.try_set(prev_slot, prev_rate);
+                    }
                 }
                 model.undo(state, undo);
                 return Err(map_slot_error(err));
@@ -368,6 +398,15 @@ impl<M: Model, C: CatalogBackend<M>> Engine<M, C> {
         &self.catalog
     }
 
+    pub fn into_state(self) -> M::State {
+        self.state
+    }
+
+    /// Consumes the engine and returns `(model, state, clock, steps)`.
+    pub fn into_parts(self) -> (M, M::State, Clock, u64) {
+        (self.model, self.state, self.clock, self.steps)
+    }
+
     /// Validates active rates without advancing RNG, clock, or step count; returns `Ok(true)` if absorbed.
     pub fn is_absorbed(&mut self) -> Result<bool, SimError<M::Error>> {
         Ok(self
@@ -377,7 +416,7 @@ impl<M: Model, C: CatalogBackend<M>> Engine<M, C> {
     }
 
     /// Fires one transition atomically; on `Err`, `state`, `clock`, `steps`, `rng`, and
-    /// sum-tree weights are unchanged (`DirectCatalog` scratch buffers may be cleared on validation error).
+    /// sum-tree weights are unchanged (`DirectCatalog` transient buffers are cleared after steps or validation errors).
     pub fn step(&mut self) -> Result<Step<M::Event>, SimError<M::Error>> {
         self.step_observing(|_, _, _| {})
     }
@@ -399,21 +438,30 @@ impl<M: Model, C: CatalogBackend<M>> Engine<M, C> {
             .checked_add(1)
             .ok_or(SimError::StepCounterOverflow)?;
 
-        let mut next_rng = self.rng.clone();
-        let u1 = next_rng.open01();
+        let rng_state = self.rng.export_state();
+        let u1 = self.rng.open01();
         let selection = self.catalog.select(u1, total);
-        let u2 = next_rng.open01();
+        let u2 = self.rng.open01();
         let dt = -u2.ln() / total;
 
         let mut next_clock = self.clock;
-        next_clock.advance(dt).map_err(SimError::Clock)?;
+        if let Err(err) = next_clock.advance(dt) {
+            self.rng = KmcRng::from_state(rng_state.0, rng_state.1, rng_state.2);
+            return Err(SimError::Clock(err));
+        }
 
         before_apply(&self.model, &self.state, next_clock);
-        let event = self
+        let event = match self
             .catalog
-            .apply_and_update(&self.model, &mut self.state, selection)?;
+            .apply_and_update(&self.model, &mut self.state, selection)
+        {
+            Ok(event) => event,
+            Err(err) => {
+                self.rng = KmcRng::from_state(rng_state.0, rng_state.1, rng_state.2);
+                return Err(err);
+            }
+        };
 
-        self.rng = next_rng;
         self.clock = next_clock;
         self.steps = next_steps;
         Ok(Step::Fired { event, dt })

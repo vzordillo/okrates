@@ -12,12 +12,14 @@ use crate::topology::{
     CoupledModel, EnumeratedTopology, RateModel, SlottedTopology, TransitionTopology,
 };
 
+/// Directed graph transition from `from` to `to`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Hop {
     pub from: usize,
     pub to: usize,
 }
 
+/// Slotted graph transition carrying global slot index `edge` and endpoints `(from, to)`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct IndexedHop {
     pub edge: usize,
@@ -25,6 +27,7 @@ pub struct IndexedHop {
     pub to: usize,
 }
 
+/// Topology bounds or edge-rate length mismatch when constructing reference graph models.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GraphError {
     TargetOutOfRange {
@@ -203,6 +206,7 @@ impl RateModel<GraphTopology> for EdgeRateTable {
     }
 }
 
+/// Reference [`CoupledModel`] pairing [`GraphTopology`] with [`EdgeRateTable`].
 pub type CoupledGraphWalk = CoupledModel<GraphTopology, EdgeRateTable>;
 
 /// Weighted directed graph random walk with `(target, rate)` adjacency lists.

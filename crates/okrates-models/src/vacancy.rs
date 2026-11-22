@@ -37,6 +37,7 @@ pub fn jump_rate(
     Ok(rate)
 }
 
+/// Invalid Arrhenius parameter or floating-point underflow/overflow in [`jump_rate`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum RateParameterError {
     AttemptFrequency(f64),
@@ -72,12 +73,14 @@ impl fmt::Display for RateParameterError {
 
 impl Error for RateParameterError {}
 
+/// Lattice site occupant in [`VacancyDiffusion`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Species {
     Fe,
     Vacancy,
 }
 
+/// Single-vacancy lattice state tracking unwrapped vacancy displacement in `a/2` units.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VacancyState {
     occupancy: Vec<Species>,

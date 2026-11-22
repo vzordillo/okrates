@@ -144,12 +144,15 @@ impl SumTree {
         self.try_set(slot, rate).unwrap_or_else(|e| panic!("{e}"));
     }
 
-    /// Selects a positive-rate slot from `u` in `(0, 1)`; requires `total() > 0`.
+    /// Selects a positive-rate slot from `u` in `(0, 1)` (clamping out-of-range inputs to `[0, 1]`,
+    /// and returning `0` when the tree is empty or `total() == 0`).
     ///
     /// The `r == 0.0` guard prevents rounding from descending into zero-sum subtrees.
     pub fn select(&self, u: f64) -> usize {
-        debug_assert!(self.total() > 0.0);
-        debug_assert!(u > 0.0 && u < 1.0);
+        if self.len == 0 || self.total() <= 0.0 {
+            return 0;
+        }
+        let u = if u.is_nan() { 1.0 } else { u.clamp(0.0, 1.0) };
         let mut target = u * self.total();
         let mut k = 1;
         while k < self.cap {
@@ -223,6 +226,15 @@ impl<M: IncrementalModel> IncrementalSimulation<M> {
 
     pub fn tree(&self) -> &SumTree {
         self.engine.catalog().tree()
+    }
+
+    pub fn into_state(self) -> M::State {
+        self.engine.into_state()
+    }
+
+    /// Consumes the simulation and returns `(model, state, clock, steps)`.
+    pub fn into_parts(self) -> (M, M::State, Clock, u64) {
+        self.engine.into_parts()
     }
 
     /// Validates active rates without advancing RNG, clock, or step count; returns `Ok(true)` if absorbed.

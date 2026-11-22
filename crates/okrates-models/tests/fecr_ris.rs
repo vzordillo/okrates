@@ -878,7 +878,7 @@ fn t5a_atom_conservation_smoke() {
 }
 
 #[test]
-#[ignore = "full tier: conservation"]
+#[ignore = "full tier: equivalence"]
 fn t5a_atom_conservation_without_creation() {
     t5a_run(2000);
 }
@@ -930,7 +930,7 @@ fn t5b_defect_bookkeeping_smoke() {
 }
 
 #[test]
-#[ignore = "full tier: bookkeeping"]
+#[ignore = "full tier: equivalence"]
 fn t5b_defect_bookkeeping_with_creation() {
     t5b_run(64, FULL_K0, 2000, true);
 }
@@ -1455,7 +1455,7 @@ fn t7_bitwise_restart_smoke() {
 }
 
 #[test]
-#[ignore = "full tier: restart"]
+#[ignore = "full tier: equivalence"]
 fn t7_bitwise_restart() {
     t7_run(SMOKE_K0, 150);
 }
