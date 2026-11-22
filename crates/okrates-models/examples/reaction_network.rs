@@ -1,4 +1,10 @@
-//! Well-mixed Michaelis-Menten enzyme kinetics (`E + S <-> ES -> E + P`) driven by [`ReactionNetwork`].
+//! Well-mixed Michaelis-Menten enzyme kinetics (`E + S <-> ES -> E + P`) driven by `ReactionNetwork`.
+//!
+//! Usage:
+//! `cargo run --release -p okrates-models --example reaction_network -- --e0 N --s0 N --k-bind F --k-unbind F --k-cat F --t-end F --runs R --seed S`.
+//!
+//! Prints endpoint `mean_counts` for `[E, S, ES, P]`, `mean_firings`, and verifies
+//! `conservation = verified` (`E + ES` and `S + ES + P` invariants).
 
 use std::env;
 use std::process::exit;

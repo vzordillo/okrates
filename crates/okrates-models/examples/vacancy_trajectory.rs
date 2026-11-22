@@ -1,3 +1,9 @@
+//! Single-vacancy BCC trajectory printer using illustrative Fe parameters
+//! (`nu = 1e13 s^-1`, `Em = 0.65 eV`, `T = 800 K`, `a = 2.8665e-10 m`; not a validated parameterization).
+//!
+//! Usage: `cargo run -p okrates-models --example vacancy_trajectory -- SEED STEPS`.
+//! Prints `rate <r>` followed by `<time_s> <squared_displacement_m2>` lines.
+
 use std::env;
 use std::process;
 

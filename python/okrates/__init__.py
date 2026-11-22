@@ -1,4 +1,44 @@
-"""Python interface to the okrates kinetic Monte Carlo framework."""
+"""Python interface to the okrates kinetic Monte Carlo framework.
+
+Workflow: configure lattice, energetics, and sampling window -> run a single
+trajectory or parallel replica ensemble -> inspect typed diffusivity/anneal
+results and a SHA-256 ``RunManifest``.
+
+Quick start
+-----------
+Single-vacancy trajectory (illustrative parameters)::
+
+    import okrates
+
+    rate = okrates.jump_rate(1e13, 0.65, 800.0)
+    times, sq = okrates.vacancy_trajectory(
+        cells=(4, 4, 4),
+        jump_rate=rate,
+        lattice_parameter_m=2.8665e-10,
+        seed=42,
+        steps=1000,
+    )
+
+Fe-Cr vacancy diffusion ensemble (Martinez et al. 2012 energetics)::
+
+    result = okrates.run_fecr_diffusion(
+        lattice=okrates.LatticeConfig(cells=(6, 6, 6), lattice_parameter_m=1.0),
+        energetics=okrates.Martinez2012Config(),
+        cr_count=2,
+        temperature_k=909.09,
+        sampling=okrates.SamplingConfig(t_end=1e-6, sample_count=10),
+        runs=8,
+        seed=42,
+    )
+    ratio = result.D_Cr / result.D_Fe
+
+Note
+----
+Fe-Cr radiation-induced segregation (`fecr_ris`), non-BCC periodic ionic
+hopping (`lattice_hopping`), surface lattice-gas catalysis (`lattice_gas`), and
+mass-action reaction networks (`reaction_network`) currently live in the Rust
+``okrates-models`` crate and its ``cargo run --example ...`` drivers.
+"""
 
 from __future__ import annotations
 

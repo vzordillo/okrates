@@ -1,4 +1,11 @@
 //! Ensemble bulk single-defect transport driver for the Fe–Cr RIS model.
+//!
+//! Usage:
+//! `cargo run --release -p okrates-models --example fecr_ris_transport -- --defect <vacancy|dumbbell> --temperature K --cr-count N --runs R --t-end s --samples K --seed S [--t-equil s] [--cells nx ny nz] [--lattice-a m] [--max-steps N] [--fit <ols|origin>]`.
+//!
+//! Prints `key=value` summaries including tracer diffusivity `d_defect`, reduced Onsager
+//! coefficients `lambda_*`, phenomenological ratios (`l_cr_d_over_l_fe_d`, `d_cr_over_d_fe`)
+//! with delete-1 jackknife standard errors, and 1NN Warren–Cowley SRO metrics.
 
 use std::env;
 use std::process::exit;

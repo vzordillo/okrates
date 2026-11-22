@@ -1,8 +1,11 @@
-//! Ensemble grain-boundary radiation-induced segregation (RIS) driver for [`FeCrRis`].
+//! Ensemble grain-boundary radiation-induced segregation (RIS) driver for `FeCrRis`.
 //!
-//! Computes `C_Cr^GB(dpa)`, `C_Cr^bulk(dpa)`, Gibbsian Cr excess `S_Cr^tot(dpa)` (nm),
-//! signed-distance spatial Cr and steady-state V/I concentration profiles, and optional CSV
-//! outputs for grain-boundary RIS studies.
+//! Usage:
+//! `cargo run --release -p okrates-models --example fecr_ris_segregation -- --temperature K --k0 dpa_per_s (--cr-frac f | --cr-count N) --dpa-end x --capacity P --runs R --samples K --seed S [--cells nx ny nz] [--sink-plane x] [--bulk-min-planes n] [--steady-start-dpa x] [--lattice-a m] [--max-steps N] [--timeseries-out path] [--profile-out path]`.
+//!
+//! Prints `C_Cr^GB(dpa)`, `C_Cr^bulk(dpa)`, Gibbsian Cr excess `S_Cr^tot(dpa)` (nm),
+//! steady-state V/I bulk means, and exponential relaxation fits (`phi_rel`, `y_inf`), plus
+//! optional timeseries/profile CSV outputs.
 
 use std::env;
 use std::fs;
