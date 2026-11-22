@@ -1,4 +1,10 @@
 //! Multi-ion site-exclusion diffusion on periodic SC, FCC, or 2D square crystals.
+//!
+//! Usage:
+//! `cargo run --release -p okrates-models --example ionic_diffusion -- --lattice (sc|fcc|square2d) --cells nx ny nz --ions N --rate F --lattice-a M --t-end F --runs R --seed S`.
+//!
+//! Prints `D_tracer`, `D_collective` (`m^2/s`), Haven ratio `H_R = D_tracer / D_collective`,
+//! and verifies direct vs incremental step-by-step parity (`invariants = verified`).
 
 use std::env;
 use std::process::exit;

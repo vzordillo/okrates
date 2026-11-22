@@ -350,7 +350,7 @@ pub struct FeCrRisParams {
     pub k0_dpa_per_s: f64,
     /// Defect record capacity `P` (at least 1, and at least 2 when `k0_dpa_per_s > 0`).
     ///
-    /// Empty slots carry rate `0` under the ADR-0007 fixed-capacity defect pool contract; when
+    /// Empty slots carry rate `0` in the fixed-capacity defect pool; when
     /// `k0_dpa_per_s > 0`, Frenkel-pair creation retains its full physical hazard `K0 * N` rather
     /// than suppressing creation silently, returning [`FeCrRisError::PoolExhausted`] if fewer
     /// than two records are free.
@@ -464,7 +464,7 @@ pub enum FeCrRisError {
         dumbbell: usize,
     },
     Inconsistent(&'static str),
-    /// Creation was selected with fewer than two free defect records (ADR-0007).
+    /// Creation was selected with fewer than two free defect records in the fixed-capacity pool.
     PoolExhausted {
         capacity: usize,
         defects: usize,
@@ -1128,7 +1128,7 @@ pub struct FeCrRis {
     lattice: BccLattice,
     energetics: Martinez2012,
     kt: f64,
-    /// Saddle interactions refitted at T (r2-spec §2.5); `params` keeps the fitted values.
+    /// Saddle interactions refitted at T so the four pure-Fe defining dumbbell barriers keep their 0 K values; `params` keeps the base fitted values.
     saddle: [[f64; 2]; 2],
     sink_x: Vec<bool>,
     half_sites: usize,
@@ -1261,7 +1261,7 @@ impl FeCrRis {
         })
     }
 
-    /// Raw barriers of the four defining pure-Fe jumps of r2-spec §2.5, in the order
+    /// Raw barriers of the four pure-Fe defining dumbbell jumps (0.340, 0.230, 0.3030, and 0.050 eV at 0 K), in the order
     /// FeFe dumbbell / Fe, mixed / Cr, mixed / Fe, CrCr dumbbell / Cr.
     fn defining_barriers(&self) -> Result<[f64; 4], FeCrRisError> {
         use Species::{Cr, Fe};
@@ -1288,7 +1288,7 @@ impl FeCrRis {
     }
 
     /// Refits the four saddle interactions at T so that the defining barriers keep their
-    /// 0 K values (r2-spec §2.5): FeFe and CrFe from jumps 1 and 2 (8 terms each), then
+    /// 0 K values: FeFe and CrFe from jumps 1 and 2 (8 terms each), then
     /// FeCr and CrCr from jumps 3 and 4 (1 term each).
     fn refit_saddle(params: &FeCrRisParams) -> Result<[[f64; 2]; 2], FeCrRisError> {
         let fitted = params.dumbbell.saddle;

@@ -375,12 +375,12 @@ const FECR_ESTIMATORS_REDUCED: &[u64] = &[
 const FECR_RIS_EVENTS: u64 = 3311104404065515709;
 const FECR_RIS_COUNTERS: &[u64] = &[301, 278, 22, 23];
 const FECR_RIS_TIME_BITS: u64 = 4649199847678246177;
-// The dt digest is per target (ADR-0006 rule 4, PR #9): the event sequence, counters and
+// The dt digest is pinned per target (architecture + OS): the event sequence, counters and
 // final time bits agree on x86_64 Linux and aarch64 macOS, but the last bits of single
 // dt values differ with the platform ln/exp, so the digest over their bits does too.
 // A target is architecture plus OS (the maths library comes with the OS); other targets skip only the dt check.
 #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
 const FECR_RIS_DTS: u64 = 1061706550594519766;
-// aarch64 value printed by macOS CI (PR #23, run 44487941776); events, counters and time bits match x86_64.
+// aarch64 macOS value recorded from CI; events, counters and final time bits match x86_64 Linux.
 #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
 const FECR_RIS_DTS: u64 = 6502606022688962115;

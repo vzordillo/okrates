@@ -1,3 +1,9 @@
+//! Scaling benchmark comparing `DirectCatalog` (`O(M)`) and `SumTreeCatalog` (`O(log M)`)
+//! on a coupled four-channel ring (`M = 8..131072`).
+//!
+//! Usage: `[MAX_M=...] [STEP_BUDGET=...] cargo run --release -p okrates-core --example catalog_scaling`.
+//! Prints CSV columns `backend,M,rho_update,rate_skew,bytes_per_slot,steps,reps,median_ns_per_step,min_ns_per_step,max_ns_per_step`.
+
 use std::convert::Infallible;
 use std::error::Error;
 use std::time::Instant;

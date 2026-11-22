@@ -1,3 +1,9 @@
+//! Parallel ensemble verification of BCC vacancy MSD diffusivity (`d_hat` vs exact `D_theory = r a^2`)
+//! using illustrative Fe parameters (not a validated parameterization).
+//!
+//! Usage: `cargo run --release -p okrates-models --example vacancy_msd -- [RUNS] [SEED_BASE]`.
+//! Prints `key = value` diagnostics including `D_theory`, `d_hat`, `se`, `z_score_vs_theory`, and `relative_error`.
+
 use std::env;
 use std::process;
 

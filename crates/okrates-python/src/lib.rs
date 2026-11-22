@@ -1,4 +1,4 @@
-//! PyO3 extension module backing the `okrates` Python package.
+//! Native PyO3 extension (`_okrates`) wrapped by the typed `okrates` Python package.
 
 use okrates_core::{
     Checkpointable, KmcRng, SampleGrid, SamplingError, Simulation, Step, StreamRole,

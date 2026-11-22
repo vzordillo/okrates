@@ -1,3 +1,9 @@
+//! Parallel single-vacancy Fe–Cr tracer diffusion ensemble driver using illustrative round-number
+//! `PairEnergetics` parameters (no physical claims; not DFT).
+//!
+//! Usage: `[RUNS_F=500] [RUNS=500] [ANNEAL_SWEEPS=...] cargo run --release -p okrates-models --example fecr_diffusion`.
+//! Prints the all-atom correlation factor `f` and composition-sweep tracer diffusivities (`a^2/s`, with `a = 1`).
+
 use std::env;
 
 use okrates_core::ensemble::{run_ensemble, thread_count};

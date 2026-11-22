@@ -1,6 +1,6 @@
 [package]
 name = "okrates-models"
-description = "Periodic BCC lattices, vacancy diffusion, Fe-Cr alloy energetics, annealing, and transport estimators"
+description = "Kinetic Monte Carlo physics models and templates: BCC vacancy/Fe-Cr/RIS alloys, non-BCC ionic hopping, surface lattice-gas catalysis, and mass-action reaction networks."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

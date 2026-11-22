@@ -1,3 +1,6 @@
+//! Build script recording `OKRATES_GIT_SHA`, `OKRATES_GIT_DIRTY`, and `OKRATES_TARGET`
+//! compile-time environment variables for `RunManifest` provenance.
+
 use std::collections::BTreeSet;
 use std::env;
 use std::fs;

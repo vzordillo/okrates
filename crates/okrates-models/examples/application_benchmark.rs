@@ -1,5 +1,12 @@
 //! Realistic application throughput, pool-capacity invariance, and barrier-floor sensitivity
 //! benchmarks across Fe-Cr RIS, reaction-network, ionic-hopping, and lattice-gas templates.
+//!
+//! Usage:
+//! `cargo run --release -p okrates-models --example application_benchmark -- [--steps <N>] [--reps <R>] [--max-defects <D>] [--cells <nx> <ny> <nz>] [--cr-percent <pct>] [--temperature <K>]`.
+//!
+//! Prints four benchmark sections (`fecr_ris_application_scaling`,
+//! `fecr_ris_capacity_invariance`, `fecr_ris_floor_policy_sensitivity`,
+//! `cross_template_application_throughput`) and finishes with `all_parity = PARITY_OK`.
 
 use std::env;
 use std::error::Error;

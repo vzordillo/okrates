@@ -378,7 +378,7 @@ fn t15a_floor_geometry() {
     assert!(floored_up > 0, "no floored jump with positive dE");
 }
 
-/// Raw barriers of the four defining pure-Fe jumps of r2-spec §2.5 (FeFe / Fe, mixed / Cr,
+/// Raw barriers of the four pure-Fe defining dumbbell jumps (FeFe / Fe, mixed / Cr,
 /// mixed / Fe, CrCr / Cr), from one dumbbell at site `site` with axis 3.
 fn defining_barriers(m: &FeCrRis, site: usize) -> [f64; 4] {
     use Species::{Cr, Fe};
@@ -1634,7 +1634,7 @@ fn pilot_placement_uses_its_own_stream() {
 }
 
 /// A saddle table so large that the refit overflows is rejected instead of building a
-/// model with non-finite saddle interactions (PR #9).
+/// model with non-finite saddle interactions.
 #[test]
 fn non_finite_saddle_refit_is_rejected() {
     let mut dumbbell = DumbbellParams::senninger2016_r1();
@@ -2153,7 +2153,7 @@ fn t19_barrier_floor_policy_sensitivity_and_evaluation_vs_fired_diagnostics() {
     assert_eq!(m_strict.barrier_floor_policy(), BarrierFloorPolicy::Strict);
 
     // Mixed Fe-Cr dumbbell at [4,4,4] along [1,1,0] with Cr neighbors facing the Cr end on C_Cr
-    // sites ([3,3,3], [3,3,5]) triggers raw < max(0, dE) on Fe-end migration (decisions.md floor note).
+    // sites ([3,3,3], [3,3,5]) triggers raw < max(0, dE) on Fe-end migration.
     let mut occ = vec![Species::Fe; m_floor.lattice().site_count()];
     occ[pos_site(&m_floor, [3, 3, 3])] = Species::Cr;
     occ[pos_site(&m_floor, [3, 3, 5])] = Species::Cr;
