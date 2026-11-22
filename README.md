@@ -19,14 +19,14 @@
     <td width="50%"><img src="assets/fecr-ris.gif" width="100%" alt="Fe-10% Cr box under irradiation: vacancies (red rings) and self-interstitial dumbbells (green) appear in pairs, migrate, recombine or are absorbed at a sink plane (pink)"></td>
   </tr>
   <tr>
-    <td>Thermal ageing of Fe–20 % Cr (Martínez et al., 2012 energetics, 432 BCC sites, 769 K): Cr atoms cluster during 400 Kawasaki Monte Carlo sweeps (Kawasaki, 1966), then a single vacancy makes 4,000 kinetic Monte Carlo jumps through the alloy.</td>
-    <td>Irradiation of Fe–10 % Cr (Senninger et al., 2016; 432 BCC sites, 573 K, accelerated damage rate of 3×10⁴ dpa/s): Frenkel pairs of vacancies and self-interstitial dumbbells are created, the dumbbells migrate quickly, and the defects recombine or are absorbed at the sink plane (pink). Over 6,000 events (1.5 dpa), 560 of 588 pairs recombine and the rest reach the sink.</td>
+    <td>Thermal ageing of Fe–20 % Cr (Martínez et al., 2012 energetics, 432 body-centered cubic (BCC) sites, 769 K): Cr atoms cluster during 400 Kawasaki Monte Carlo sweeps (Kawasaki, 1966), then a single vacancy makes 4,000 kinetic Monte Carlo jumps through the alloy.</td>
+    <td>Irradiation of Fe–10 % Cr (Senninger et al., 2016; 432 BCC sites, 573 K, accelerated damage rate of 3×10⁴ displacements per atom per second (dpa/s)): Frenkel pairs (vacancy plus self-interstitial dumbbell) are created, the dumbbells migrate quickly, and the defects recombine or are absorbed at the sink plane (pink). Over 6,000 events (1.5 dpa), 560 of 588 pairs recombine and the rest reach the sink.</td>
   </tr>
 </table>
 
 ## What it does
 
-`okrates` simulates continuous-time Markov chains using the rejection-free residence-time algorithm of Bortz, Kalos, and Lebowitz (1975). A model defines states, active transitions, and event rates; the engine draws the next transition with probability proportional to its rate, advances a continuous clock by an exponential waiting time, and updates only affected rates—without hardcoding a lattice, crystal geometry, or physical domain.
+`okrates` simulates continuous-time Markov chains (CTMCs) using the rejection-free residence-time algorithm of Bortz, Kalos, and Lebowitz (1975; BKL). A model defines states, active transitions, and event rates; the engine draws the next transition with probability proportional to its rate, advances a continuous clock by an exponential waiting time, and updates only affected rates—without hardcoding a lattice, crystal geometry, or physical domain.
 
 - **Two event catalogs, verified parity:** `DirectCatalog` recomputes all `M` rates left to right every step (`O(M)`), whereas `SumTreeCatalog` updates only the `k` slots modified by the fired event through a pairwise binary tree (`O(k log M)`). Both implement the same CTMC transition distribution and are verified to match step-by-step across the repository's parity-checked models (rate totals can differ in floating-point rounding order when rate vectors span extreme dynamic ranges).
 - **Independent RNG streams:** Seeded ChaCha12 streams (Bernstein, 2008) separate dynamics, initial alloy placement, and Frenkel-pair creation across threads and replicas so ensemble statistics stay invariant across thread counts.
@@ -34,7 +34,7 @@
 
 ## Design
 
-Physics and state rules sit behind core traits (`Model`, `ReversibleModel`, `TransitionTopology`, `RateModel`, `Checkpointable`), decoupled from the BKL engine, random streams, compensated clock, trajectory sampler, and Rayon replica scheduler. Built-in material models and NEB barrier-table adapters (Henkelman et al., 2000) plug into that seam, so adding a new physical system only requires implementing local transition updates and atomic rollback.
+Physics and state rules sit behind core traits (`Model`, `ReversibleModel`, `TransitionTopology`, `RateModel`, `Checkpointable`), decoupled from the BKL engine, random streams, compensated clock, trajectory sampler, and Rayon replica scheduler. Built-in material models and nudged elastic band (NEB) barrier-table adapters (Henkelman et al., 2000) plug into that seam, so adding a new physical system only requires implementing local transition updates and atomic rollback.
 
 ```mermaid
 %%{init: {"flowchart": {"nodeSpacing": 16, "rankSpacing": 26, "padding": 8, "curve": "basis"}, "themeVariables": {"fontSize": "15px"}}}%%
@@ -79,7 +79,7 @@ flowchart LR
 | Crate / package | Role | Key public components |
 |---|---|---|
 | [`okrates-core`](crates/okrates-core) | Domain-agnostic kMC engine | `Engine`, `DirectCatalog`, `SumTreeCatalog`, `Simulation`, `IncrementalSimulation`, `KmcRng`, `StreamRole`, `Clock`, `SampleGrid`, `run_ensemble`, checkpoints |
-| [`okrates-models`](crates/okrates-models) | Lattices, alloy physics, and domain templates | `BccLattice`, `PeriodicLattice`, `VacancyDiffusion`, `FeCrModel` (`Martinez2012`, `TabulatedEnergetics`), `KawasakiAnnealer`, `FeCrRis` + Onsager/GB drivers, `ReactionNetwork`, `LatticeHopping`, `LatticeGas` |
+| [`okrates-models`](crates/okrates-models) | Lattices, alloy physics, and domain templates | `BccLattice`, `PeriodicLattice`, `VacancyDiffusion`, `FeCrModel` (`Martinez2012`, `TabulatedEnergetics`), `KawasakiAnnealer`, `FeCrRis` + Onsager flux-coupling and grain-boundary radiation-induced segregation (RIS) drivers, `ReactionNetwork`, `LatticeHopping`, `LatticeGas` |
 | [`okrates-schema`](crates/okrates-schema) | Provenance and DFT workflow contracts | `BarrierSet` detailed-balance validator, `RunManifest` SHA-256 records, `pymatgen`/VASP & `AiiDA-QuantumESPRESSO` JSON adapters |
 | [`okrates-python`](crates/okrates-python) + [`okrates`](python/okrates) | Typed Python bindings (`>= 3.10`, `numpy>=2.2`) | `run_fecr_diffusion`, `run_anneal`, `import_pymatgen_vasp_barriers`, `import_aiida_qe_barriers`, `RunManifest` |
 
@@ -144,8 +144,8 @@ Each case starts with the physical model and reference check, shows the library 
 | **3a** | Fe–Cr ⟨110⟩ dumbbell bulk transport | Senninger et al. (2016) Figs. 3–4 (H<sub>I</sub><sup>mig</sup>, D<sub>I</sub>, Onsager T<sup>∗</sup>) | [`fecr_ris_transport.rs`](crates/okrates-models/examples/fecr_ris_transport.rs) |
 | **3b** | Fe–Cr grain-boundary RIS (`573–873 K`) | Senninger et al. (2016) Sec. 4.3, S<sub>Cr</sub><sup>tot</sup> & T<sup>∗</sup> crossover map | [`fecr_ris_segregation.rs`](crates/okrates-models/examples/fecr_ris_segregation.rs) |
 | **4** | Well-mixed Michaelis–Menten enzyme kinetics | Gillespie (1976, 1977) mass action & moiety conservation | [`reaction_network.rs`](crates/okrates-models/examples/reaction_network.rs) |
-| **5** | Multi-ion site-exclusion diffusion (SC, FCC, 2D) | Exact single-ion D<sub>0</sub> = Γ a² (H<sub>R</sub> = 1) & finite-θ blocking | [`ionic_diffusion.rs`](crates/okrates-models/examples/ionic_diffusion.rs) |
-| **6** | Surface lattice-gas CO oxidation | Langmuir–Hinshelwood CO₂ TOF, coverages & detailed balance | [`surface_catalysis.rs`](crates/okrates-models/examples/surface_catalysis.rs) |
+| **5** | Multi-ion site-exclusion diffusion (simple cubic, FCC, 2D) | Exact single-ion D<sub>0</sub> = Γ a² (Haven ratio H<sub>R</sub> = 1) & finite-θ blocking | [`ionic_diffusion.rs`](crates/okrates-models/examples/ionic_diffusion.rs) |
+| **6** | Surface lattice-gas CO oxidation | Langmuir–Hinshelwood CO₂ turnover frequency (TOF), coverages & detailed balance | [`surface_catalysis.rs`](crates/okrates-models/examples/surface_catalysis.rs) |
 
 ### 1. Single-vacancy random walk in BCC
 
@@ -196,7 +196,7 @@ runs = 2000
 
 **Implementation choices** ([`fecr_martinez.rs`](crates/okrates-models/src/fecr_martinez.rs)):
 - Uses the Table I pair sign (`+2H/11`) consistent with the paper's defining equation (reproducing Table II barriers to `0.005 eV`, whereas the flipped printed sign shifts them by `~0.06 eV`).
-- Computes local composition around each 1NN/2NN bond and refits vacancy saddle terms at run temperature `T`.
+- Computes local composition around each first- and second-nearest-neighbor (1NN/2NN) bond and refits vacancy saddle terms at run temperature `T`.
 - Runs pre-dynamics Kawasaki (1966) / Metropolis (1953) annealing while tracking 1NN Warren–Cowley short-range order α₁ (Cowley, 1950; Warren, 1969).
 - Applies `BarrierFloorPolicy::SymmetricFloor` (ΔE<sub>act</sub> = max(ΔE<sub>raw</sub>, 0, ΔE)) so exact detailed balance holds if raw pair barriers turn slightly negative at high Cr; this rule does not fire in the dilute comparison below.
 
@@ -231,7 +231,7 @@ cargo test --locked -p okrates-models --test fecr_martinez
 python examples/python/fecr_martinez_comparison.py 1e6 64 4
 ```
 
-**Result.** Nineteen of 20 Table II barriers match within `0.005 eV` (H5 in Cr differs by `0.0052 eV`). In dilute alloys (`2 Cr` in `431` atoms, `64` replicas, `1e6` jumps/replica; correlation-factor delete-1 jackknife standard errors following Quenouille, 1949, 1956 and Tukey, 1958), D<sup>∗</sup><sub>Cr</sub> / D<sup>∗</sup><sub>Fe</sub> agrees with Fig. 4 within `1.2 SE` (table row deviations `0.27–1.18 SE`), and f<sub>kMC</sub> = N D<sup>∗</sup><sub>Fe</sub> / Γ<sub>0</sub> sits at `0.728`–`0.737` against the finite-box equal-energy factor `0.7286 ± 0.0026` (`f₀ = 0.72722` in infinite BCC; Compaan & Haven, 1956):
+**Result.** Nineteen of 20 Table II barriers match within `0.005 eV` (H5 in Cr differs by `0.0052 eV`). In dilute alloys (`2 Cr` in `431` atoms, `64` replicas, `1e6` jumps/replica), D<sup>∗</sup><sub>Cr</sub> / D<sup>∗</sup><sub>Fe</sub> agrees with Fig. 4 within `1.2 SE` (table row deviations `0.27–1.18 SE`, using independent delta-method propagation for the table ratio SEs, whereas `DiffusionResult.f_se` uses delete-1 jackknife standard errors following Quenouille, 1949, 1956 and Tukey, 1958), and the vacancy correlation factor f<sub>kMC</sub> = N D<sup>∗</sup><sub>Fe</sub> / Γ<sub>0</sub> sits at `0.728`–`0.737` against the finite-box equal-energy factor `0.7286 ± 0.0026` (`f₀ = 0.72722` in infinite BCC; Compaan & Haven, 1956):
 
 | 1000 / T (K⁻¹) | T (K) | f<sub>kMC</sub> | D<sup>∗</sup><sub>Cr</sub> / D<sup>∗</sup><sub>Fe</sub> (`okrates`) | D<sup>∗</sup><sub>Cr</sub> / D<sup>∗</sup><sub>Fe</sub> (Martínez Fig. 4) |
 |---:|---:|---:|---:|---:|
@@ -242,11 +242,11 @@ python examples/python/fecr_martinez_comparison.py 1e6 64 4
 
 <p align="center"><img src="assets/fecr-arrhenius.svg" width="640" alt="Tracer diffusivities of Cr and Fe against 1000/T on a log axis; Cr is about twice Fe at every temperature"></p>
 
-<p align="center"><em>See <a href="#about-this-repository"><code>fecr-snapshot.gif</code></a> at the top of the README for a 3D <code>Fe–20%Cr</code> Kawasaki anneal and vacancy-walk animation.</em></p>
+<p align="center"><em>Tracer diffusivity Arrhenius sweep in Fe–Cr (<code>6×6×6</code> BCC supercell, <code>4</code> Cr atoms, <code>a = 2.8665 Å</code>, <code>128</code> runs/point, <code>700–1100 K</code>). See <a href="#about-this-repository"><code>fecr-snapshot.gif</code></a> at the top of the README for a 3D <code>Fe–20%Cr</code> Kawasaki anneal and vacancy-walk animation.</em></p>
 
 ### 3. Self-interstitials, Onsager transport, and grain-boundary RIS in Fe–Cr
 
-**What it tests.** Extends the Martínez (2012) vacancy alloy model to irradiation conditions following Senninger et al. (*Acta Mater.* **103**, 1–11, 2016):
+**What it tests.** Extends the Martínez (2012) vacancy alloy model to radiation-induced segregation (RIS) following Senninger et al. (*Acta Mater.* **103**, 1–11, 2016):
 
 - **⟨110⟩ dumbbell migration:** Dumbbells migrate by Johnson's 60° rotation–translation jump (Johnson, 1964; Fu et al., 2004), splitting transition weight `0.5` across the two final orientations per jump branch.
 - **Minimax parameter reconstruction (`senninger2016_r1`):** Because the original 21 dumbbell/saddle interaction coefficients are unpublished, [`fecr_ris.rs`](crates/okrates-models/src/fecr_ris.rs) reconstructs them by minimax fit to Senninger Table 2 and the pure-Fe (`0.34 eV`), mixed Fe–Cr (`0.23 eV`), Cr–Cr (`0.05 eV`), and maximum 1-Cr (`0.440 eV`) barriers. Twelve of the 14 Table 2 Fe-matrix binding energies agree within `0.0086 eV` (Table 2 itself breaks one internal linear identity by `0.069 eV`), the median of 22 single-Cr barriers is `0.336 eV` (vs `0.337–0.340 eV` read from Fig. 2), and saddle terms are refitted at run temperature `T` under `SymmetricFloor`.
@@ -284,7 +284,7 @@ mean_jumps=262482.281250
 wall_s=3.9977
 ```
 
-**Result (100-point `400–1200 K` sweep, `[16, 16, 8]`, `64–96` replicas/point).** Dilute D<sub>I</sub> (`0.25% Cr`) agrees with Senninger Fig. 3 across `400–1200 K` (`D_I / Fig.3 = 0.91–1.24`), and the Onsager crossover temperature T<sup>∗</sup> (where L<sub>Cr,I</sub> / L<sub>Fe,I</sub> = L<sub>Cr,V</sub> / L<sub>Fe,V</sub>) tracks composition closely:
+**Result (100-point `400–1200 K` sweep, `[16, 16, 8]`, `64–96` replicas/point).** Dilute interstitial diffusivity D<sub>I</sub> (`0.25% Cr`) agrees with Senninger Fig. 3 across `400–1200 K` (`D_I / Fig.3 = 0.91–1.24`), and the Onsager crossover temperature T<sup>∗</sup>—where interstitial and vacancy Cr-to-Fe flux-coupling ratios balance (L<sub>Cr,I</sub> / L<sub>Fe,I</sub> = L<sub>Cr,V</sub> / L<sub>Fe,V</sub>)—tracks composition closely:
 
 | Composition | H<sub>I</sub><sup>mig</sup> (`okrates`, eV) | H<sub>I</sub><sup>mig</sup> (Senninger, eV) | Bulk Onsager T<sup>∗</sup> (`okrates`, K) | Onsager T<sup>∗</sup> (Senninger Fig. 4, K) |
 |---:|---:|---:|---:|---:|
@@ -347,22 +347,22 @@ box=[32, 8, 8] sites=4096 cr=410 T=600 K0=1e-3 dpa_end=1e-2 P=4096 seed=1
 final steps=91196 t=1.006787e1 dose=1.006787e-2 V=1 I=1 V_peak=1 I_peak=1 V_mean=0.0000 I_mean=0.0000 created=35 recombined=22 absorbed_V=12 absorbed_I=12 borrowed_fe=0 creation_attempts=40 floored_dumbbell=4440 floored_vacancy=2 us_per_step=8.57
 ```
 
-**Result (36-point `[32, 8, 8]` `573–873 K`, `1e-7..1e-3 dpa/s` extension map to `0.15 dpa`).** Gibbsian Cr excess S<sub>Cr</sub><sup>tot</sup> captures the transition from Cr enrichment at low Cr / low `T` to net Cr depletion at higher Cr and `T`:
+**Result (36-point `[32, 8, 8]` `573–873 K`, `1e-7..1e-3 dpa/s` extension map to `0.15 dpa`).** Gibbsian Cr excess S<sub>Cr</sub><sup>tot</sup> (the Cr/Fe concentration-ratio excess integrated across the slab, in nm; multiplying by bulk Fe atomic density ρ<sub>Fe</sub> gives the areal Gibbsian excess in atoms/nm²) captures the transition from Cr enrichment at low Cr and low `T` to net Cr depletion at higher Cr and `T`:
 
-| Nominal Cr | S<sub>Cr</sub><sup>tot</sup> at `573 K` (nm) | S<sub>Cr</sub><sup>tot</sup> at `873 K` (nm) | GB T<sup>∗</sup>(S<sub>Cr</sub><sup>tot</sup> = 0) (`K0 = 1e-7..1e-3 dpa/s`) | Behaviour vs. Onsager baseline |
+| Nominal Cr | S<sub>Cr</sub><sup>tot</sup> at `573 K` (nm) | S<sub>Cr</sub><sup>tot</sup> at `873 K` (nm) | GB T<sup>∗</sup> (S<sub>Cr</sub><sup>tot</sup> = 0) (`K₀ = 1e-7..1e-3 dpa/s`) | Behaviour vs. Onsager baseline |
 |---:|---:|---:|---:|---|
-| `5%` | `+0.0887..+0.1064` | `+0.0156..+0.0463` | `> 873 K` | Enriching across the full grid; matches `5% Cr` Onsager `T∗ ≈ 914 K` |
-| `9%` | `+0.1189..+0.1398` | `+0.0023..+0.0198` (`-0.0004` at `773 K, 1e-5`) | statistical zero over `773–873 K` (`near5` crossing `840–860 K`) | Matches `10% Cr` Onsager `T∗ = 768 K` |
+| `5%` | `+0.0887..+0.1064` | `+0.0156..+0.0463` | `> 873 K` | Enriching across the full grid; matches `5% Cr` Onsager T<sup>∗</sup> ≈ `914 K` |
+| `9%` | `+0.1189..+0.1398` | `+0.0023..+0.0198` (`-0.0004` at `773 K, 1e-5`) | statistical zero over `773–873 K` (5-plane near-GB crossing `840–860 K`) | Matches `10% Cr` Onsager T<sup>∗</sup> = `768 K` |
 | `12%` | `+0.0537..+0.0726` | `-0.0506..-0.0850` | `691 ± 23 K` (`1e-7`), `661 ± 18 K` (`1e-5`), `732 ± 604 K` (`1e-3`, `-0.0010` at `773 K`) | Clean enrichment-to-depletion inversion between `10%` and `15% Cr` |
 
 <p align="center"><img src="assets/fecr-ris-segregation.svg" width="640" alt="Gibbsian Cr excess S_Cr_tot versus temperature for 5, 9, and 12% Cr at 1e-7 dpa/s and 0.15 dpa showing crossover from enrichment to depletion"></p>
 
 <p align="center"><em>See <a href="#about-this-repository"><code>fecr-ris.gif</code></a> at the top of the README for 3D <code>Fe–10%Cr</code> Frenkel-pair creation, dumbbell migration, recombination, and sink absorption.</em></p>
 
-- **Senninger Fig. 7 reference check (`Fe-9%Cr`, `563 K`, `1e-6 dpa/s`, `0.20 dpa`):** Yields `S_Cr^tot = +0.1291 ± 0.0121 nm` (`phi_rel = 0.1474 dpa`, `24.3 s`), matching the Fig. 7 Cr-enrichment regime prior to α′ precipitation.
+- **Senninger Fig. 7 reference check (`Fe–9%Cr`, `563 K`, `1e-6 dpa/s`, `0.20 dpa`):** Yields S<sub>Cr</sub><sup>tot</sup> = `+0.1291 ± 0.0121 nm` (exponential relaxation dose φ<sub>rel</sub> = `0.1474 dpa`, `24.3 s`), matching the Fig. 7 Cr-enrichment regime prior to Cr-rich α′ precipitation.
 - **Near-GB profile shape & reservoir rule:** Because single-plane sink exchange at `d = 0` lets fast Cr–vacancy exchange transfer Cr back one plane, dumbbell-dragged Cr peaks on `|d| = 1, 2` (`0.105–0.142` at `9–12% Cr`) while `d = 0` sits at `0.050–0.088`. Integrated excess S<sub>Cr</sub><sup>tot</sup>—not `d = 0` alone—measures total segregation.
-- **Production-box scaling (`[128, 32, 32]`, `673 K`, `1e-5 dpa/s`, `1e-3 dpa`, `4` replicas):** Widening the slab `4×` avoids matrix Cr exhaustion and raises bulk steady-state `v_bulk` by `19–28×` (`47.8–182.9 s` per `1e-3 dpa` across `5–12% Cr`).
-- **Literature & experimental context:** Trends match Senninger et al. (2016) and align qualitatively with STEM/APT grain-boundary measurements in ferritic-martensitic steels (Was et al., 2011; Wharry et al., 2012; Wharry & Was, 2014). Quantitative offsets remain expected because experiments use `1–10 dpa` proton/ion cascades in multi-component steels with dislocation-loop sinks and α′ precipitation rather than pure binary electron-like Frenkel pairs to `0.15–0.20 dpa`.
+- **Production-box scaling (`[128, 32, 32]`, `673 K`, `1e-5 dpa/s`, `1e-3 dpa`, `4` replicas):** Widening the slab `4×` avoids matrix Cr exhaustion and raises steady-state bulk vacancy occupancy `v_bulk` by `19–28×` (`47.8–182.9 s` per `1e-3 dpa` across `5–12% Cr`).
+- **Literature & experimental context:** Trends match Senninger et al. (2016) and align qualitatively with scanning transmission electron microscopy and atom-probe tomography (STEM/APT) grain-boundary measurements in ferritic–martensitic steels (Was et al., 2011; Wharry et al., 2012; Wharry & Was, 2014). Quantitative offsets remain expected because experiments use `1–10 dpa` proton/ion cascades in multi-component steels with dislocation-loop sinks and Cr-rich α′ precipitation rather than pure binary electron-like Frenkel pairs to `0.15–0.20 dpa`.
 
 ### 4. Well-mixed chemical reaction network (Michaelis–Menten kinetics)
 
@@ -400,7 +400,7 @@ conservation = verified
 
 ### 5. Multi-ion site-exclusion diffusion on non-BCC crystals
 
-**What it tests.** Multi-ion hopping with site exclusion and symmetric KRA barriers on general periodic lattices (`PeriodicLattice` for simple cubic, FCC, 2D square, or arbitrary unit cells in [`lattice_hopping.rs`](crates/okrates-models/src/lattice_hopping.rs)). On FCC (`a = 4.0 Å`, jump rate `Γ = 10¹⁰ s⁻¹`), a single ion gives `D₀ = Γ a² = 1.600 × 10⁻⁹ m²/s` and Haven ratio `H_R = D_tracer / D_collective = 1`, while crowded sublattices exhibit correlated blocking (`H_R < 1`).
+**What it tests.** Multi-ion hopping with site exclusion and symmetric kinetically resolved activation (KRA) barriers on general periodic lattices (`PeriodicLattice` for simple cubic, face-centered cubic (FCC), 2D square, or arbitrary unit cells in [`lattice_hopping.rs`](crates/okrates-models/src/lattice_hopping.rs)). On FCC (`a = 4.0 Å`, jump rate `Γ = 10¹⁰ s⁻¹`), a single ion gives D<sub>0</sub> = Γ a² = `1.600 × 10⁻⁹ m²/s` and Haven ratio (tracer-to-collective mobility ratio) H<sub>R</sub> = D<sub>tracer</sub> / D<sub>collective</sub> = `1`, while crowded sublattices exhibit correlated blocking (H<sub>R</sub> < `1`).
 
 **Code** ([`ionic_diffusion.rs`](crates/okrates-models/examples/ionic_diffusion.rs)):
 
@@ -443,7 +443,7 @@ D_tracer_m2_s = 1.149095377604e-9 D_collective_m2_s = 1.252417643229e-9 H_R = 0.
 invariants = verified
 ```
 
-**Result.** Single-ion FCC transport recovers `D₀ = 1.600 × 10⁻⁹ m²/s` (`1.604e-9`, `H_R = 1.000000`), while `θ = 0.25` lowers tracer diffusivity relative to collective diffusion (`H_R = 0.917502`) with all exclusion invariants verified. Across a full concentration sweep (`256` replicas/point, `N = 1..224` ions), `D_collective / D₀` closely follows `1 − θ` while `H_R` decreases smoothly toward `~0.79` near full occupancy.
+**Result.** Single-ion FCC transport recovers D<sub>0</sub> = `1.600 × 10⁻⁹ m²/s` (`1.604e-9`, H<sub>R</sub> = `1.000000`), while `θ = 0.25` lowers tracer diffusivity relative to collective diffusion (H<sub>R</sub> = `0.917502`) with all exclusion invariants verified. Across a full concentration sweep (`256` replicas/point, `N = 1..224` ions), D<sub>collective</sub> / D<sub>0</sub> closely follows `1 − θ` while H<sub>R</sub> decreases smoothly toward `~0.79` near full occupancy.
 
 <table>
   <tr>
@@ -495,7 +495,7 @@ mean_tof_per_site_hz = 7.809570 mean_co2_events = 249.906250 mean_steps = 1151.3
 conservation = verified
 ```
 
-**Result.** Over 32 replicas on an `8x8` catalyst surface (`p_CO = p_O2 = 1 bar`, `550 K`), coverages reach `theta_CO = 0.2573`, `theta_O = 0.3052`, `theta_empty = 0.4375` with CO₂ turnover frequency `7.810 s⁻¹ site⁻¹` and exact surface stoichiometry verified at every sample. Varying `p_CO` from `0.1` to `16 bar` at fixed `p_O2 = 1 bar` recovers the classic Langmuir–Hinshelwood reactivity peak (`10.94 s⁻¹ site⁻¹` around `p_CO = 5 bar`) followed by CO poisoning (`θ_CO = 0.839`, `TOF = 4.03 s⁻¹ site⁻¹` at `16 bar`).
+**Result.** Over 32 replicas on an `8×8` catalyst surface (p<sub>CO</sub> = p<sub>O₂</sub> = `1 bar`, `550 K`), coverages reach θ<sub>CO</sub> = `0.2573`, θ<sub>O</sub> = `0.3052`, θ<sub>empty</sub> = `0.4375` with CO₂ turnover frequency (TOF) `7.810 s⁻¹ site⁻¹` and exact surface stoichiometry verified at every sample. Varying p<sub>CO</sub> from `0.1` to `16 bar` at fixed p<sub>O₂</sub> = `1 bar` recovers the classic Langmuir–Hinshelwood reactivity peak (`10.94 s⁻¹ site⁻¹` around p<sub>CO</sub> = `5 bar`) followed by CO poisoning (θ<sub>CO</sub> = `0.839`, TOF = `4.03 s⁻¹ site⁻¹` at `16 bar`).
 
 <table>
   <tr>
@@ -503,8 +503,8 @@ conservation = verified
     <td width="50%"><img src="assets/surface-catalysis-co.svg" width="100%" alt="CO and O coverages and CO2 turnover frequency versus CO partial pressure at p_O2 = 1 bar and 550 K showing the Langmuir-Hinshelwood volcano peak"></td>
   </tr>
   <tr>
-    <td><code>8×8</code> square catalyst surface (<code>550 K</code>, <code>p_CO = 5 bar</code>, <code>p_O2 = 1 bar</code>) showing <code>CO*</code> (orange), <code>O*</code> (cyan), and green <code>CO* + O* → CO₂(g) + 2*</code> reaction flashes (<code>120</code> reactions over <code>0.16 s</code>).</td>
-    <td>Steady coverages (<code>θ_CO</code>, <code>θ_O</code>) and CO₂ turnover frequency (<code>TOF</code>) versus <code>p_CO</code>, peaking at <code>10.94 s⁻¹ site⁻¹</code> at <code>5 bar</code>.</td>
+    <td><code>8×8</code> square catalyst surface (<code>550 K</code>, p<sub>CO</sub> = <code>5 bar</code>, p<sub>O₂</sub> = <code>1 bar</code>) showing <code>CO*</code> (orange), <code>O*</code> (cyan), and green <code>CO* + O* → CO₂(g) + 2*</code> reaction flashes (<code>120</code> reactions over <code>0.16 s</code>).</td>
+    <td>Steady coverages (θ<sub>CO</sub>, θ<sub>O</sub>) and CO₂ turnover frequency (TOF) versus p<sub>CO</sub>, peaking at <code>10.94 s⁻¹ site⁻¹</code> at <code>5 bar</code>.</td>
   </tr>
 </table>
 
@@ -529,8 +529,8 @@ On full physics workloads (`application_benchmark`, `[16, 16, 16]` Fe–Cr RIS a
 | Fe–Cr RIS (`4` defects) | 81 | 8.00 | 121,618 | `1.27×` | `PARITY_OK` |
 | Fe–Cr RIS (`16` defects) | 273 | 10.25 | 40,022 | `5.07×` | `PARITY_OK` |
 | `reaction_network` (Michaelis–Menten) | 3 | 3.00 | 4,623,454 | `0.92×` | `PARITY_OK` |
-| `lattice_hopping` (FCC `4x4x4`, `64` ions) | 384 | 14.64 | 1,239,687 | `4.43×` | `PARITY_OK` |
-| `lattice_gas` (CO oxidation `8x8`) | 1,408 | 219.88 | 62,304 | `1.06×` | `PARITY_OK` |
+| `lattice_hopping` (FCC `4×4×4`, `32` ions) | 384 | 14.64 | 1,239,687 | `4.43×` | `PARITY_OK` |
+| `lattice_gas` (CO oxidation `8×8`) | 1,408 | 219.88 | 62,304 | `1.06×` | `PARITY_OK` |
 
 - **Catalog scaling vs. local physics cost:** At `1–4` RIS defects (`M = 33–81`), local mixed-bond/saddle evaluation dominates over tree updates (`1.27–1.40×`); at `16` defects (`M = 273`, `3.75%` affected slots), incremental updates reach `5.07×`. Likewise, `lattice_hopping` achieves `4.43×` (`1.24M events/s`), `lattice_gas` (`⟨k⟩ = 219.88` from 2-hop lateral pair invalidation) sees `1.06×`, and 3-channel `reaction_network` favors `DirectCatalog` (`0.92×`, `4.62M events/s`).
 - **Defect-pool capacity invariance:** Varying Fe–Cr RIS pool capacity across `P = 4, 8, 16, 64` (`M = 33..513`) reproduces exact `time_bits = 0x3f83e2f74df9cd21` and identical counters (`created = 3, absorbed_v = 2, absorbed_i = 3, floored_db = 67`).
@@ -566,12 +566,12 @@ Regression tests pin results bit for bit. Where platform math libraries differ i
 - N. Metropolis, A. W. Rosenbluth, M. N. Rosenbluth, A. H. Teller, and E. Teller, "Equation of State Calculations by Fast Computing Machines", *J. Chem. Phys.* **21**, 1087–1092 (1953), [doi:10.1063/1.1699114](https://doi.org/10.1063/1.1699114)
 - O. Møller, "Quasi double-precision in floating point addition", *BIT* **5**, 37–50 (1965), [doi:10.1007/BF01975722](https://doi.org/10.1007/BF01975722)
 - A. Neumaier, "Rundungsfehleranalyse einiger Verfahren zur Summation endlicher Summen", *Z. Angew. Math. Mech.* **54**, 39–51 (1974), [doi:10.1002/zamm.19740540106](https://doi.org/10.1002/zamm.19740540106)
-- M. H. Quenouille, "Approximate Tests of Correlation in Time-Series", *J. R. Stat. Soc. B* **11**, 68–84 (1949), [doi:10.1111/j.2517-6161.1949.tb00023.x](https://doi.org/10.1111/j.2517-6161.1949.tb00023.x); "Notes on bias in estimation", *Biometrika* **43**, 353–360 (1956), [doi:10.1093/biomet/43.3-4.353](https://doi.org/10.1093/biomet/43.3-4.353); J. W. Tukey, *Ann. Math. Stat.* **29**, 614 (1958)
+- M. H. Quenouille, "Approximate Tests of Correlation in Time-Series", *J. R. Stat. Soc. B* **11**, 68–84 (1949), [doi:10.1111/j.2517-6161.1949.tb00023.x](https://doi.org/10.1111/j.2517-6161.1949.tb00023.x); "Notes on bias in estimation", *Biometrika* **43**, 353–360 (1956), [doi:10.1093/biomet/43.3-4.353](https://doi.org/10.1093/biomet/43.3-4.353); J. W. Tukey, *Ann. Math. Stat.* **29**, 614 (1958), [doi:10.1214/aoms/1177706647](https://doi.org/10.1214/aoms/1177706647)
 - O. Senninger, F. Soisson, E. Martínez, M. Nastar, C.-C. Fu, and Y. Bréchet, "Modeling radiation induced segregation in iron–chromium alloys", *Acta Mater.* **103**, 1–11 (2016), [doi:10.1016/j.actamat.2015.09.058](https://doi.org/10.1016/j.actamat.2015.09.058)
 - B. E. Warren, *X-Ray Diffraction* (Addison-Wesley, 1969)
-- G. S. Was, J. Wharry, B. Frisbie, B. D. Wirth, D. Morgan, J. Tucker, and T. R. Allen, "Assessment of radiation-induced segregation mechanisms in austenitic and ferritic-martensitic alloys", *J. Nucl. Mater.* **411**, 41–50 (2011)
-- J. Wharry, Z. Jiao, and G. S. Was, "Application of the inverse Kirkendall model of radiation-induced segregation to ferritic-martensitic alloys", *J. Nucl. Mater.* **425**, 117–124 (2012)
-- J. P. Wharry and G. S. Was, "The mechanism of radiation-induced segregation in ferritic-martensitic alloys", *Acta Mater.* **65**, 42–55 (2014)
+- G. S. Was, J. Wharry, B. Frisbie, B. D. Wirth, D. Morgan, J. Tucker, and T. R. Allen, "Assessment of radiation-induced segregation mechanisms in austenitic and ferritic-martensitic alloys", *J. Nucl. Mater.* **411**, 41–50 (2011), [doi:10.1016/j.jnucmat.2011.01.031](https://doi.org/10.1016/j.jnucmat.2011.01.031)
+- J. Wharry, Z. Jiao, and G. S. Was, "Application of the inverse Kirkendall model of radiation-induced segregation to ferritic-martensitic alloys", *J. Nucl. Mater.* **425**, 117–124 (2012), [doi:10.1016/j.jnucmat.2011.10.035](https://doi.org/10.1016/j.jnucmat.2011.10.035)
+- J. P. Wharry and G. S. Was, "The mechanism of radiation-induced segregation in ferritic-martensitic alloys", *Acta Mater.* **65**, 42–55 (2014), [doi:10.1016/j.actamat.2013.09.049](https://doi.org/10.1016/j.actamat.2013.09.049)
 
 ## License
 

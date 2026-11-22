@@ -25,10 +25,10 @@
  <text x="341.86" y="241.00" fill="#787880" font-size="10.0" font-family="'DejaVu Sans', 'Bitstream Vera Sans', Arial, Helvetica, sans-serif" text-anchor="middle">1000</text>
  <line x1="434.71" y1="226.00" x2="434.71" y2="229.50" stroke="#787880" stroke-width="0.8" fill="none"/>
  <text x="434.71" y="241.00" fill="#787880" font-size="10.0" font-family="'DejaVu Sans', 'Bitstream Vera Sans', Arial, Helvetica, sans-serif" text-anchor="middle">1200</text>
- <line x1="234.33" y1="16.00" x2="234.33" y2="226.00" stroke="#2a9d7c" stroke-width="1.1" fill="none" stroke-dasharray="4,3" stroke-opacity="0.85"/>
- <text x="240.33" y="30.00" fill="#2a9d7c" font-size="10.0" font-family="'DejaVu Sans', 'Bitstream Vera Sans', Arial, Helvetica, sans-serif" text-anchor="start" font-weight="bold">T∗ = 768 K</text>
- <text x="135.25" y="216.00" fill="#d95926" font-size="9.5" font-family="'DejaVu Sans', 'Bitstream Vera Sans', Arial, Helvetica, sans-serif" text-anchor="middle">Cr enrichment (I &gt; V)</text>
- <text x="344.18" y="216.00" fill="#2a78d6" font-size="9.5" font-family="'DejaVu Sans', 'Bitstream Vera Sans', Arial, Helvetica, sans-serif" text-anchor="middle">Cr depletion (I &lt; V)</text>
+ <line x1="234.33" y1="16.00" x2="234.33" y2="226.00" stroke="#1f8c6d" stroke-width="1.1" fill="none" stroke-dasharray="4,3" stroke-opacity="0.85"/>
+ <text x="240.33" y="30.00" fill="#1f8c6d" font-size="10.5" font-family="'DejaVu Sans', 'Bitstream Vera Sans', Arial, Helvetica, sans-serif" text-anchor="start" font-weight="bold">T<tspan dy="-3.0" font-size="7.8">∗</tspan><tspan dy="3.0"> = 768 K</tspan></text>
+ <text x="135.25" y="216.00" fill="#d95926" font-size="10.0" font-family="'DejaVu Sans', 'Bitstream Vera Sans', Arial, Helvetica, sans-serif" text-anchor="middle">Cr enrichment (I &gt; V)</text>
+ <text x="344.18" y="216.00" fill="#2a78d6" font-size="10.0" font-family="'DejaVu Sans', 'Bitstream Vera Sans', Arial, Helvetica, sans-serif" text-anchor="middle">Cr depletion (I &lt; V)</text>
  <polyline points="63.29,48.68 109.71,67.56 143.61,95.04 156.14,88.50 179.36,126.80 236.46,163.11 318.64,183.84 341.86,192.19 434.71,199.30" fill="none" stroke="#d95926" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
  <polyline points="63.29,139.03 109.71,136.72 143.61,155.05 156.14,149.56 179.36,157.11 236.46,161.94 318.64,177.21 341.86,173.17 434.71,189.30" fill="none" stroke="#2a78d6" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
  <line x1="63.29" y1="64.04" x2="63.29" y2="33.33" stroke="#d95926" stroke-width="1.1" fill="none" stroke-opacity="0.85"/>
@@ -103,14 +103,14 @@
  <line x1="432.21" y1="194.41" x2="437.21" y2="194.41" stroke="#2a78d6" stroke-width="1.0" fill="none" stroke-opacity="0.85"/>
  <line x1="432.21" y1="184.20" x2="437.21" y2="184.20" stroke="#2a78d6" stroke-width="1.0" fill="none" stroke-opacity="0.85"/>
  <rect x="432.31" y="186.90" width="4.80" height="4.80" fill="#2a78d6" stroke="#2a78d6" stroke-width="0.8"/>
- <line x1="293.11" y1="44.00" x2="313.11" y2="44.00" stroke="#d95926" stroke-width="1.6" fill="none"/>
- <circle cx="303.11" cy="44.00" r="2.5" fill="#d95926" stroke="#d95926" stroke-width="0.9"/>
- <text x="318.11" y="47.50" fill="#d95926" font-size="10.0" font-family="'DejaVu Sans', 'Bitstream Vera Sans', Arial, Helvetica, sans-serif" text-anchor="start">L_CrI / L_FeI (dumbbell)</text>
- <line x1="293.11" y1="61.00" x2="313.11" y2="61.00" stroke="#2a78d6" stroke-width="1.6" fill="none"/>
- <rect x="300.81" y="58.70" width="4.60" height="4.60" fill="#2a78d6" stroke="#2a78d6" stroke-width="0.8"/>
- <text x="318.11" y="64.50" fill="#2a78d6" font-size="10.0" font-family="'DejaVu Sans', 'Bitstream Vera Sans', Arial, Helvetica, sans-serif" text-anchor="start">L_CrV / L_FeV (vacancy)</text>
+ <line x1="281.00" y1="44.00" x2="301.00" y2="44.00" stroke="#d95926" stroke-width="1.6" fill="none"/>
+ <circle cx="291.00" cy="44.00" r="2.5" fill="#d95926" stroke="#d95926" stroke-width="0.9"/>
+ <text x="306.00" y="47.50" fill="#d95926" font-size="10.0" font-family="'DejaVu Sans', 'Bitstream Vera Sans', Arial, Helvetica, sans-serif" text-anchor="start">L<tspan dy="2.5" font-size="7.5">Cr,I</tspan><tspan dy="-2.5"> / L</tspan><tspan dy="2.5" font-size="7.5">Fe,I</tspan><tspan dy="-2.5"> (dumbbell)</tspan></text>
+ <line x1="281.00" y1="62.00" x2="301.00" y2="62.00" stroke="#2a78d6" stroke-width="1.6" fill="none"/>
+ <rect x="288.70" y="59.70" width="4.60" height="4.60" fill="#2a78d6" stroke="#2a78d6" stroke-width="0.8"/>
+ <text x="306.00" y="65.50" fill="#2a78d6" font-size="10.0" font-family="'DejaVu Sans', 'Bitstream Vera Sans', Arial, Helvetica, sans-serif" text-anchor="start">L<tspan dy="2.5" font-size="7.5">Cr,V</tspan><tspan dy="-2.5"> / L</tspan><tspan dy="2.5" font-size="7.5">Fe,V</tspan><tspan dy="-2.5"> (vacancy)</tspan></text>
  <line x1="54.00" y1="16.00" x2="54.00" y2="226.00" stroke="#787880" stroke-width="0.9" fill="none"/>
  <line x1="54.00" y1="226.00" x2="444.00" y2="226.00" stroke="#787880" stroke-width="0.9" fill="none"/>
- <text x="249.00" y="260.00" fill="#787880" font-size="10.5" font-family="'DejaVu Sans', 'Bitstream Vera Sans', Arial, Helvetica, sans-serif" text-anchor="middle">temperature T (K)</text>
- <text transform="translate(15.00,121.00) rotate(-90)" x="0" y="0" fill="#787880" font-size="10.5" font-family="'DejaVu Sans', 'Bitstream Vera Sans', Arial, Helvetica, sans-serif" text-anchor="middle">Onsager coupling ratio L_Cr,d / L_Fe,d</text>
+ <text x="249.00" y="260.00" fill="#787880" font-size="11.0" font-family="'DejaVu Sans', 'Bitstream Vera Sans', Arial, Helvetica, sans-serif" text-anchor="middle">temperature T (K)</text>
+ <text transform="translate(15.00,121.00) rotate(-90)" x="0" y="0" fill="#787880" font-size="11.0" font-family="'DejaVu Sans', 'Bitstream Vera Sans', Arial, Helvetica, sans-serif" text-anchor="middle">Onsager coupling ratio L<tspan dy="2.8" font-size="8.0">Cr,d</tspan><tspan dy="-2.8"> / L</tspan><tspan dy="2.8" font-size="8.0">Fe,d</tspan><tspan dy="-2.8"></tspan></text>
 </svg>
