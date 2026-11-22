@@ -14,7 +14,7 @@ def vacancy_trajectory(
     lattice_parameter_m: float,
     seed: int,
     steps: int,
-) -> tuple[list[float], list[float]]: ...
+) -> tuple[bytes, bytes]: ...
 def fecr_illustrative_energetics() -> tuple[list[list[float]], float, float]: ...
 def run_fecr_transport(
     *,
@@ -63,7 +63,7 @@ def run_kawasaki_anneal(
     attempt_frequencies_hz: tuple[float, float] | None = None,
     saddle_shift_ev: float = 0.0,
     barrier_set_json: str | None = None,
-) -> tuple[list[float], list[float], int, int, float, float, float]: ...
+) -> tuple[bytes, bytes, int, int, float, float, float]: ...
 def validate_barrier_set_json(
     barrier_set_json: str,
     *,
