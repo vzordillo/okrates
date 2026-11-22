@@ -1,5 +1,6 @@
 """Rust/Python parity, typed object-model, provenance, and error tests for Fe–Cr bindings."""
 
+from concurrent.futures import ThreadPoolExecutor
 import dataclasses
 import inspect
 import json
@@ -212,6 +213,11 @@ def test_run_anneal_tracks_sro_and_diagnostics():
     assert isinstance(res, okrates.AnnealResult)
     assert res.energy.shape == (13,)
     assert res.sro_alpha1.shape == (13,)
+    for arr in (res.energy, res.sro_alpha1):
+        assert arr.dtype == np.float64
+        assert arr.flags.c_contiguous
+        assert arr.flags.writeable
+        assert arr.flags.owndata
     assert 0.0 <= res.acceptance_rate <= 1.0
     assert res.final_sro_alpha1 == res.sro_alpha1[-1]
     assert math.isfinite(res.tail_energy_drift_ev)
@@ -396,7 +402,7 @@ def test_barrier_floor_activations_is_an_int():
         ),
         cr_count=63,
         temperature_k=800.0,
-        sampling=okrates.SamplingConfig(t_end=1e-8, sample_count=4),
+        sampling=okrates.SamplingConfig(t_end=5e-12, sample_count=4),
         runs=2,
         seed=9000,
     )
@@ -456,11 +462,24 @@ def test_run_manifest_immutability_and_schema_validation():
         "null",
         "{}",
         json.dumps({**base_doc, "rng": "bad"}),
+        json.dumps({**base_doc, "rng": {**base_doc["rng"], "base_seed": 2**64}}),
         json.dumps(
             {**base_doc, "conditions": {**base_doc["conditions"], "cells": [3, 3]}}
         ),
         json.dumps({**base_doc, "estimator": "bad"}),
         json.dumps({**base_doc, "git_dirty": "yes"}),
+        manifest.to_json().replace(
+            f'"lattice_parameter": {base_doc["conditions"]["lattice_parameter"]}',
+            '"lattice_parameter": NaN',
+        ),
+        manifest.to_json().replace(
+            f'"lattice_parameter": {base_doc["conditions"]["lattice_parameter"]}',
+            '"lattice_parameter": Infinity',
+        ),
+        manifest.to_json().replace(
+            f'"lattice_parameter": {base_doc["conditions"]["lattice_parameter"]}',
+            '"lattice_parameter": 1e400',
+        ),
     ):
         with pytest.raises(ValueError):
             okrates.RunManifest.from_json(bad_raw)
@@ -618,6 +637,11 @@ def test_pre_lattice_validation_order_and_u64_max_overflow_guards():
         _okrates.run_fecr_transport(**{**huge_base, "runs": 1})
     with pytest.raises(ValueError, match="lattice_parameter"):
         _okrates.run_fecr_transport(**{**huge_base, "lattice_parameter_m": -1.0})
+    for extreme_a in (1e200, 1e-200):
+        with pytest.raises(ValueError, match="lattice_parameter"):
+            _okrates.run_fecr_transport(**{**huge_base, "lattice_parameter_m": extreme_a})
+        with pytest.raises(ValueError, match="lattice_parameter"):
+            okrates.fecr_diffusion(**{**SMALL, "lattice_parameter_m": extreme_a})
     with pytest.raises(ValueError, match="fit_method"):
         _okrates.run_fecr_transport(**{**huge_base, "fit_method": "bogus"})
     with pytest.raises(ValueError, match="requires more samples"):
@@ -744,5 +768,142 @@ def test_imported_dft_temp_range_k_enforced_in_diffusion():
             seed=13,
         )
         assert math.isfinite(ok_vasp.D_v) and ok_vasp.D_v >= 0.0
+
+
+def test_fecr_diffusion_tabulated_and_martinez_kwargs_parity():
+    vasp_payload = json.dumps(
+        {
+            "name": "vasp-kwarg-parity",
+            "tolerance_ev": 1e-3,
+            "tasks": [
+                {
+                    "task_id": "fe_star",
+                    "migrating_specie": "Fe",
+                    "env_key": "*",
+                    "image_energies_ev": [-100.0, -99.35, -100.0],
+                    "v0_hz": 1.0e13,
+                },
+                {
+                    "task_id": "cr_star",
+                    "migrating_specie": "Cr",
+                    "env_key": "*",
+                    "image_energies_ev": [-98.0, -97.42, -98.0],
+                    "v0_hz": 1.2e13,
+                },
+            ],
+        }
+    )
+    table_cfg = okrates.import_pymatgen_vasp_barriers(vasp_payload)
+    typed_tab = okrates.run_fecr_diffusion(
+        lattice=okrates.LatticeConfig(cells=(3, 3, 3), lattice_parameter_m=2.8665e-10),
+        energetics=table_cfg,
+        cr_count=5,
+        temperature_k=800.0,
+        sampling=okrates.SamplingConfig(
+            t_end=1e-6, sample_count=4, t_equil=0.0, fit_method="origin_slope"
+        ),
+        runs=2,
+        seed=23,
+    ).to_dict()
+    kw_tab = okrates.fecr_diffusion(
+        cells=(3, 3, 3),
+        cr_count=5,
+        temperature_k=800.0,
+        t_end=1e-6,
+        k_count=4,
+        lattice_parameter_m=2.8665e-10,
+        seed=23,
+        runs=2,
+        energetics="tabulated",
+        barrier_set_json=table_cfg.barrier_set_json,
+    )
+    for key in typed_tab:
+        np.testing.assert_array_equal(typed_tab[key], kw_tab[key])
+
+    typed_mart = okrates.run_fecr_diffusion(
+        lattice=okrates.LatticeConfig(cells=(4, 4, 4), lattice_parameter_m=2.8665e-10),
+        energetics=okrates.Martinez2012Config(
+            barrier_policy="symmetric_floor",
+            attempt_frequencies_hz=(1.0e13, 1.2e13),
+            saddle_shift_ev=-0.15,
+        ),
+        cr_count=32,
+        temperature_k=800.0,
+        sampling=okrates.SamplingConfig(
+            t_end=5e-12, sample_count=4, t_equil=0.0, fit_method="origin_slope"
+        ),
+        runs=2,
+        seed=77,
+    ).to_dict()
+    kw_mart = okrates.fecr_diffusion(
+        cells=(4, 4, 4),
+        cr_count=32,
+        temperature_k=800.0,
+        t_end=5e-12,
+        k_count=4,
+        lattice_parameter_m=2.8665e-10,
+        seed=77,
+        runs=2,
+        energetics="martinez2012",
+        barrier_policy="symmetric_floor",
+        attempt_frequencies_hz=(1.0e13, 1.2e13),
+        saddle_shift_ev=-0.15,
+    )
+    assert typed_mart["barrier_floor_activations"] > 0
+    for key in typed_mart:
+        np.testing.assert_array_equal(typed_mart[key], kw_mart[key])
+
+
+def test_sampling_config_negative_t_end_error_message():
+    sampling = okrates.SamplingConfig(t_end=-1.0, sample_count=4)
+    assert sampling.resolved_t_equil() == 0.0
+    assert okrates.SamplingConfig(t_end=0.0, sample_count=4).resolved_t_equil() == 0.0
+    with pytest.raises(ValueError, match=r"got \[0, -1\]"):
+        okrates.run_fecr_diffusion(
+            lattice=okrates.LatticeConfig(cells=(3, 3, 3), lattice_parameter_m=2.8665e-10),
+            energetics=okrates.PairEnergeticsConfig(attempt_frequency_hz=1e13),
+            cr_count=5,
+            temperature_k=800.0,
+            sampling=sampling,
+            runs=2,
+            seed=1,
+        )
+
+
+def test_concurrent_thread_pool_gil_release_and_floor_counter_isolation():
+    cases = [
+        (32, 9001, -0.15),
+        (48, 9002, -0.15),
+        (63, 9003, -0.15),
+        (20, 9004, -0.12),
+    ]
+
+    def run_case(params: tuple[int, int, float]) -> okrates.DiffusionResult:
+        cr_count, seed, shift = params
+        return okrates.run_fecr_diffusion(
+            lattice=okrates.LatticeConfig(cells=(4, 4, 4), lattice_parameter_m=2.8665e-10),
+            energetics=okrates.Martinez2012Config(
+                barrier_policy="symmetric_floor",
+                saddle_shift_ev=shift,
+            ),
+            cr_count=cr_count,
+            temperature_k=800.0,
+            sampling=okrates.SamplingConfig(t_end=5e-12, sample_count=4),
+            runs=2,
+            seed=seed,
+        )
+
+    sequential = [run_case(c) for c in cases]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        concurrent = list(pool.map(run_case, cases))
+
+    for seq_res, par_res in zip(sequential, concurrent):
+        assert seq_res.barrier_floor_activations > 0
+        assert par_res.barrier_floor_activations == seq_res.barrier_floor_activations
+        seq_dict = seq_res.to_dict()
+        par_dict = par_res.to_dict()
+        for key in seq_dict:
+            np.testing.assert_array_equal(par_dict[key], seq_dict[key])
+
 
 

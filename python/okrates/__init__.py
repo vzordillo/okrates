@@ -45,8 +45,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 import json
+import math
 from types import MappingProxyType
-from typing import Any, Literal, TypeAlias, TypedDict
+from typing import Any, Literal, NoReturn, TypeAlias, TypedDict
 
 import numpy as np
 import numpy.typing as npt
@@ -55,6 +56,7 @@ from okrates import _okrates
 
 FitMethodName: TypeAlias = Literal["windowed_ols", "origin_slope"]
 BarrierPolicyName: TypeAlias = Literal["symmetric_floor", "unfloored", "strict"]
+EnergeticsName: TypeAlias = Literal["illustrative", "pair", "martinez2012", "tabulated"]
 
 
 class IllustrativeEnergeticsDict(TypedDict):
@@ -74,7 +76,7 @@ class LatticeConfig:
 
 @dataclass(frozen=True, slots=True)
 class PairEnergeticsConfig:
-    """1NN broken-bond + KRA Fe–Cr energetics (defaults to round illustrative values, not DFT)."""
+    """First-nearest-neighbor (1NN) broken-bond + kinetically resolved activation (KRA) Fe–Cr energetics (defaults to round illustrative values, not DFT)."""
 
     attempt_frequency_hz: float
     pair_energies_ev: npt.ArrayLike | None = None
@@ -123,7 +125,9 @@ class SamplingConfig:
     def resolved_t_equil(self) -> float:
         if self.t_equil is not None:
             return self.t_equil
-        return 0.2 * self.t_end if self.fit_method == "windowed_ols" else 0.0
+        if self.fit_method == "windowed_ols" and self.t_end > 0.0:
+            return 0.2 * self.t_end
+        return 0.0
 
 
 def _req_obj(obj: dict[str, Any], key: str, ctx: str) -> dict[str, Any]:
@@ -156,11 +160,18 @@ def _req_nonneg_int(obj: dict[str, Any], key: str, ctx: str) -> int:
     return val
 
 
+def _reject_non_finite_json(token: str) -> NoReturn:
+    raise ValueError(f"non-finite JSON constant {token!r} is not allowed")
+
+
 def _req_float(obj: dict[str, Any], key: str, ctx: str) -> float:
     val = obj.get(key)
     if isinstance(val, bool) or not isinstance(val, (int, float)):
         raise ValueError(f"{ctx}.{key} must be a number")
-    return float(val)
+    parsed = float(val)
+    if not math.isfinite(parsed):
+        raise ValueError(f"{ctx}.{key} must be finite")
+    return parsed
 
 
 @dataclass(frozen=True, slots=True)
@@ -221,7 +232,7 @@ class RunManifest:
     def from_json(cls, raw_json: str) -> RunManifest:
         if not isinstance(raw_json, str):
             raise ValueError("manifest input must be a JSON string")
-        data = json.loads(raw_json)
+        data = json.loads(raw_json, parse_constant=_reject_non_finite_json)
         if not isinstance(data, dict):
             raise ValueError("manifest JSON root must be an object")
         version = data.get("schema_version")
@@ -231,9 +242,12 @@ class RunManifest:
             raise ValueError(f"unsupported manifest schema version {version}, expected 1")
 
         rng_obj = _req_obj(data, "rng", "manifest")
+        base_seed = _req_nonneg_int(rng_obj, "base_seed", "rng")
+        if base_seed >= 1 << 64:
+            raise ValueError("rng.base_seed must be < 2**64")
         rng = RngPolicy(
             algorithm=_req_str(rng_obj, "algorithm", "rng"),
-            base_seed=_req_nonneg_int(rng_obj, "base_seed", "rng"),
+            base_seed=base_seed,
             stream_policy=_req_str(rng_obj, "stream_policy", "rng"),
         )
 
@@ -308,11 +322,17 @@ class RunManifest:
 
 @dataclass(frozen=True, slots=True)
 class DiffusionResult:
-    """Fe-Cr transport coefficients in `m^2/s`, ratio-of-means correlation factor `f` with delete-1 jackknife standard error `f_se` (Quenouille, J. R. Stat. Soc. B 11, 68 (1949), doi:10.1111/j.2517-6161.1949.tb00023.x; Biometrika 43, 353 (1956), doi:10.1093/biomet/43.3-4.353; Tukey, Ann. Math. Stat. 29, 614 (1958), doi:10.1214/aoms/1177706647), and provenance manifest.
+    """Fe-Cr transport coefficients (`m^2/s`), correlation factor, and provenance manifest.
 
-    `barrier_floor_activations` (and its alias property `barrier_floor_evaluations`)
-    counts candidate barrier evaluations where `E_saddle - E_initial < max(0, dE)`
-    across neighbor enumeration, not executed transitions.
+    `D_v` is single-vacancy diffusivity; `D_Fe`, `D_Cr`, `D_all` are species and all-atom
+    tracer diffusivities; `f` is the ratio-of-means correlation factor with delete-1 jackknife
+    standard error `f_se` (Quenouille, J. R. Stat. Soc. B 11, 68 (1949), doi:10.1111/j.2517-6161.1949.tb00023.x; Biometrika 43, 353 (1956), doi:10.1093/biomet/43.3-4.353; Tukey, Ann. Math. Stat. 29, 614 (1958), doi:10.1214/aoms/1177706647).
+    `Lambda` (`Lambda_se`) is the 2x2 symmetric collective Onsager transport matrix ordered
+    `(Fe, Cr)` (`L k_B T Omega / c_v`, `m^2/s`). `window_drift_ratio` is the normalized
+    first- vs second-half slope difference across the sampling window, `mean_final_sro_alpha1`
+    is the mean final Warren–Cowley 1NN short-range order (`None` when `anneal.sweeps == 0`),
+    and `barrier_floor_activations` (`barrier_floor_evaluations`) counts candidate barrier
+    evaluations where `E_saddle - E_initial < max(0, dE)` during neighbor enumeration.
     """
 
     D_v: float
@@ -404,6 +424,10 @@ def _unpack_energetics(config: EnergeticsConfig) -> dict[str, Any]:
     raise TypeError(f"unsupported energetics config: {type(config)!r}")
 
 
+def _bytes_to_f64_array(buf: bytes) -> npt.NDArray[np.float64]:
+    return np.frombuffer(buf, dtype=np.float64).copy()
+
+
 def _symmetric_2x2(v: list[float]) -> npt.NDArray[np.float64]:
     return np.array([[v[0], v[1]], [v[1], v[2]]], dtype=np.float64)
 
@@ -476,7 +500,7 @@ def vacancy_trajectory(
         seed=seed,
         steps=steps,
     )
-    return np.array(times, dtype=np.float64), np.array(squared, dtype=np.float64)
+    return _bytes_to_f64_array(times), _bytes_to_f64_array(squared)
 
 
 def fecr_illustrative_energetics() -> IllustrativeEnergeticsDict:
@@ -499,7 +523,14 @@ def run_fecr_diffusion(
     seed: int,
     anneal: AnnealConfig = AnnealConfig(),
 ) -> DiffusionResult:
-    """Run an ensemble Fe–Cr diffusion calculation."""
+    """Run an ensemble Fe–Cr diffusion calculation and return transport coefficients in `m^2/s`.
+
+    Choose `Martinez2012Config` for published Fe–Cr energetics, `BarrierTableConfig` for
+    validated/imported NEB tables, or `PairEnergeticsConfig` for simple 1NN pair-bond models
+    (`temperature_k` in K, `lattice.lattice_parameter_m` in m, `sampling.t_end` in s).
+    `SamplingConfig` defaults to `fit_method="windowed_ols"` with `t_equil = 0.2 * t_end`,
+    whereas the keyword wrapper `fecr_diffusion` defaults to `"origin_slope"` and `t_equil=0.0`.
+    """
     kwargs = _unpack_energetics(energetics)
     raw = _okrates.run_fecr_transport(
         cells=lattice.cells,
@@ -547,8 +578,8 @@ def run_anneal(
         **kwargs,
     )
     return AnnealResult(
-        energy=np.array(energy, dtype=np.float64),
-        sro_alpha1=np.array(sro_alpha1, dtype=np.float64),
+        energy=_bytes_to_f64_array(energy),
+        sro_alpha1=_bytes_to_f64_array(sro_alpha1),
         attempts=attempts,
         accepted=accepted,
         acceptance_rate=acceptance_rate,
@@ -597,11 +628,19 @@ def fecr_diffusion(
     anneal_sweeps: int = 0,
     pair_energies_ev: npt.ArrayLike | None = None,
     kra_ev: tuple[float, float] | None = None,
-    energetics: str = "illustrative",
+    energetics: EnergeticsName = "illustrative",
     t_equil: float = 0.0,
     fit_method: FitMethodName = "origin_slope",
+    barrier_policy: BarrierPolicyName = "symmetric_floor",
+    attempt_frequencies_hz: tuple[float, float] | None = None,
+    saddle_shift_ev: float = 0.0,
+    barrier_set_json: str | None = None,
 ) -> dict[str, float | int | None | npt.NDArray[np.float64]]:
-    """Keyword convenience wrapper returning Fe–Cr transport observables as a dictionary."""
+    """Keyword convenience wrapper returning Fe–Cr transport observables as a dictionary.
+
+    Defaults to `fit_method="origin_slope"` and `t_equil=0.0`, unlike `run_fecr_diffusion` /
+    `SamplingConfig` which default to `"windowed_ols"` with `t_equil = 0.2 * t_end`.
+    """
     pair = _coerce_pair_matrix(pair_energies_ev)
     raw = _okrates.run_fecr_transport(
         cells=cells,
@@ -620,6 +659,10 @@ def fecr_diffusion(
         attempt_frequency=attempt_frequency,
         pair_energies_ev=pair,
         kra_ev=kra_ev,
+        barrier_policy=barrier_policy,
+        attempt_frequencies_hz=attempt_frequencies_hz,
+        saddle_shift_ev=saddle_shift_ev,
+        barrier_set_json=barrier_set_json,
     )
     return _decode_diffusion_result(raw).to_dict()
 
@@ -631,6 +674,7 @@ __all__ = [
     "BarrierTableConfig",
     "DiffusionResult",
     "EnergeticsConfig",
+    "EnergeticsName",
     "EstimatorSpec",
     "FitMethodName",
     "IllustrativeEnergeticsDict",

@@ -38,13 +38,20 @@ def test_parity_with_rust_example(seed):
         assert isinstance(array, np.ndarray)
         assert array.dtype == np.float64
         assert array.ndim == 1
+        assert array.flags.c_contiguous
+        assert array.flags.writeable
+        assert array.flags.owndata
     assert py_times.tolist() == times
     assert py_sq.tolist() == sq
+    py_times[0] = -1.0
+    py_sq[0] = -1.0
+    assert py_times[0] == -1.0 and py_sq[0] == -1.0
 
 
 @pytest.mark.parametrize("kwargs", [
-    {"jump_rate": 0.0}, {"jump_rate": float("nan")},
-    {"lattice_parameter_m": -1.0}, {"cells": (0, 4, 4)},
+    {"jump_rate": 0.0}, {"jump_rate": float("nan")}, {"jump_rate": 1e308},
+    {"lattice_parameter_m": -1.0}, {"lattice_parameter_m": 1e200}, {"lattice_parameter_m": 1e-200},
+    {"cells": (0, 4, 4)},
     {"cells": (2**62, 2, 2)}, {"steps": 2**62},
 ])
 def test_invalid_arguments_raise_value_error(kwargs):

@@ -15,6 +15,7 @@ use okrates_models::vacancy::VacancyDiffusion;
 use okrates_schema::{BarrierSet, import_aiida_qe_json, import_pymatgen_vasp_json};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
+use pyo3::types::PyBytes;
 
 type FeCrTransportRaw = (
     Vec<f64>,
@@ -27,7 +28,7 @@ type FeCrTransportRaw = (
     String,
 );
 
-type AnnealRaw = (Vec<f64>, Vec<f64>, u64, u64, f64, f64, f64);
+type AnnealRaw = (Py<PyBytes>, Py<PyBytes>, u64, u64, f64, f64, f64);
 
 fn value_error(message: impl Into<String>) -> PyErr {
     PyValueError::new_err(message.into())
@@ -35,6 +36,26 @@ fn value_error(message: impl Into<String>) -> PyErr {
 
 fn runtime_error(message: impl Into<String>) -> PyErr {
     PyRuntimeError::new_err(message.into())
+}
+
+fn has_valid_lattice_scale(lattice_parameter: f64) -> bool {
+    let half = 0.5 * lattice_parameter;
+    let scale = half * half;
+    lattice_parameter.is_finite() && lattice_parameter > 0.0 && scale.is_finite() && scale > 0.0
+}
+
+fn f64s_to_pybytes<'py>(py: Python<'py>, values: &[f64]) -> PyResult<Bound<'py, PyBytes>> {
+    let byte_len = values
+        .len()
+        .checked_mul(std::mem::size_of::<f64>())
+        .ok_or_else(|| value_error("array byte length exceeds addressable size"))?;
+    PyBytes::new_with(py, byte_len, |buf| {
+        let (chunks, _) = buf.as_chunks_mut::<{ std::mem::size_of::<f64>() }>();
+        for (dst, &val) in chunks.iter_mut().zip(values.iter()) {
+            *dst = val.to_ne_bytes();
+        }
+        Ok(())
+    })
 }
 
 fn transport_error_to_py(err: TransportError) -> PyErr {
@@ -151,6 +172,7 @@ fn build_martinez_model(
 }
 
 fn build_tabulated_model(
+    py: Python<'_>,
     cells: [usize; 3],
     temperature_k: f64,
     args: &EnergeticsArgs<'_>,
@@ -173,15 +195,20 @@ fn build_tabulated_model(
     let raw = args
         .barrier_set_json
         .ok_or_else(|| value_error("barrier_set_json is required for tabulated energetics"))?;
-    let set: BarrierSet = serde_json::from_str(raw).map_err(|e| value_error(e.to_string()))?;
-    set.validate_at_temperature(temperature_k)
-        .map_err(|e| value_error(e.to_string()))?;
-    let energetics = TabulatedEnergetics::new(set).map_err(|e| value_error(e.to_string()))?;
-    let sha = energetics.barrier_set_sha256().to_string();
-    let lattice = BccLattice::new(cells).map_err(|e| value_error(e.to_string()))?;
-    let model = FeCrModel::new(lattice, energetics, 1e13, temperature_k)
-        .map_err(|e| value_error(e.to_string()))?;
-    Ok((model, sha))
+    py.detach(
+        || -> Result<(FeCrModel<TabulatedEnergetics>, String), String> {
+            let set: BarrierSet = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+            set.validate_at_temperature(temperature_k)
+                .map_err(|e| e.to_string())?;
+            let energetics = TabulatedEnergetics::new(set).map_err(|e| e.to_string())?;
+            let sha = energetics.barrier_set_sha256().to_string();
+            let lattice = BccLattice::new(cells).map_err(|e| e.to_string())?;
+            let model = FeCrModel::new(lattice, energetics, 1e13, temperature_k)
+                .map_err(|e| e.to_string())?;
+            Ok((model, sha))
+        },
+    )
+    .map_err(value_error)
 }
 
 fn validate_transport_config(config: &TransportConfig, runs: u64) -> PyResult<()> {
@@ -194,6 +221,12 @@ fn validate_transport_config(config: &TransportConfig, runs: u64) -> PyResult<()
         return Err(transport_error_to_py(
             TransportError::InvalidLatticeParameter(config.lattice_parameter),
         ));
+    }
+    if !has_valid_lattice_scale(config.lattice_parameter) {
+        return Err(value_error(format!(
+            "lattice_parameter must produce a finite positive (0.5 * a)^2 scale, got {}",
+            config.lattice_parameter
+        )));
     }
     let min_samples = match config.fit_method {
         FitMethod::WindowedOls => 2,
@@ -229,7 +262,7 @@ fn execute_transport<E>(
     runs: u64,
     anneal_sweeps: u64,
     barrier_sha256: Option<String>,
-    floor_activations: impl FnOnce() -> u64,
+    floor_activations: impl FnOnce() -> u64 + Send,
 ) -> PyResult<FeCrTransportRaw>
 where
     E: Energetics + Clone + Sync + Send,
@@ -246,43 +279,56 @@ where
             "cr_count {cr_count} plus one vacancy exceeds the {n_sites} lattice sites"
         )));
     }
-    let manifest = build_fecr_manifest(
-        &model,
-        cells,
-        cr_count,
-        temperature_k,
-        seed,
-        runs,
-        &config,
-        anneal_sweeps,
-        barrier_sha256,
-    );
-    let manifest_json = manifest
-        .to_json_pretty()
-        .map_err(|e| runtime_error(e.to_string()))?;
 
-    let replicas = py
-        .detach(move || run_transport(&model, cr_count, seed, runs, &config, anneal_sweeps))
-        .map_err(transport_error_to_py)?;
+    enum TransportDetachErr {
+        Runtime(String),
+        Transport(TransportError),
+    }
 
-    let s = summarize(&replicas, cr_count, n_sites - 1);
+    let (manifest_json, s, mean_final_sro, floor_count) = py
+        .detach(move || {
+            let manifest = build_fecr_manifest(
+                &model,
+                cells,
+                cr_count,
+                temperature_k,
+                seed,
+                runs,
+                &config,
+                anneal_sweeps,
+                barrier_sha256,
+            );
+            let manifest_json = manifest
+                .to_json_pretty()
+                .map_err(|e| TransportDetachErr::Runtime(e.to_string()))?;
+
+            let replicas = run_transport(&model, cr_count, seed, runs, &config, anneal_sweeps)
+                .map_err(TransportDetachErr::Transport)?;
+            let s = summarize(&replicas, cr_count, n_sites - 1);
+            let mean_final_sro = if replicas.iter().all(|r| r.final_sro_alpha1.is_some()) {
+                Some(
+                    replicas
+                        .iter()
+                        .filter_map(|r| r.final_sro_alpha1)
+                        .sum::<f64>()
+                        / replicas.len() as f64,
+                )
+            } else {
+                None
+            };
+            Ok((manifest_json, s, mean_final_sro, floor_activations()))
+        })
+        .map_err(|err| match err {
+            TransportDetachErr::Runtime(msg) => runtime_error(msg),
+            TransportDetachErr::Transport(e) => transport_error_to_py(e),
+        })?;
+
     let scalars = [s.vacancy, s.tracer[0], s.tracer[1], s.tracer_all, s.f]
         .iter()
         .flat_map(|&(mean, se)| [mean, se])
         .collect();
     let lambda = s.collective.iter().map(|&(mean, _)| mean).collect();
     let lambda_se = s.collective.iter().map(|&(_, se)| se).collect();
-    let mean_final_sro = if replicas.iter().all(|r| r.final_sro_alpha1.is_some()) {
-        Some(
-            replicas
-                .iter()
-                .filter_map(|r| r.final_sro_alpha1)
-                .sum::<f64>()
-                / replicas.len() as f64,
-        )
-    } else {
-        None
-    };
 
     Ok((
         scalars,
@@ -290,7 +336,7 @@ where
         lambda_se,
         s.mean_jumps,
         s.window_drift_ratio,
-        floor_activations(),
+        floor_count,
         mean_final_sro,
         manifest_json,
     ))
@@ -324,8 +370,8 @@ fn execute_anneal<E: Energetics + Send + Sync>(
         .map_err(|e: okrates_models::fecr::FeCrError| value_error(e.to_string()))?;
 
     Ok((
-        anneal.energy,
-        anneal.sro_alpha1,
+        f64s_to_pybytes(py, &anneal.energy)?.unbind(),
+        f64s_to_pybytes(py, &anneal.sro_alpha1)?.unbind(),
         anneal.attempts,
         anneal.accepted,
         anneal.diagnostics.acceptance_rate,
@@ -353,15 +399,15 @@ fn vacancy_trajectory(
     lattice_parameter_m: f64,
     seed: u64,
     steps: u64,
-) -> PyResult<(Vec<f64>, Vec<f64>)> {
-    if !jump_rate.is_finite() || jump_rate <= 0.0 {
+) -> PyResult<(Py<PyBytes>, Py<PyBytes>)> {
+    if !jump_rate.is_finite() || jump_rate <= 0.0 || !(8.0 * jump_rate).is_finite() {
         return Err(value_error(format!(
-            "jump_rate must be finite and positive, got {jump_rate}"
+            "jump_rate must be finite, positive, and have finite 8 * jump_rate, got {jump_rate}"
         )));
     }
-    if !lattice_parameter_m.is_finite() || lattice_parameter_m <= 0.0 {
+    if !has_valid_lattice_scale(lattice_parameter_m) {
         return Err(value_error(format!(
-            "lattice_parameter_m must be finite and positive, got {lattice_parameter_m}"
+            "lattice_parameter_m must be finite, positive, and have finite positive (0.5 * a)^2 scale, got {lattice_parameter_m}"
         )));
     }
     let cap = usize::try_from(steps)
@@ -381,25 +427,30 @@ fn vacancy_trajectory(
     }
     let lattice = BccLattice::new(cells).map_err(|err| value_error(err.to_string()))?;
 
-    let result = py.detach(move || -> Result<(Vec<f64>, Vec<f64>), String> {
-        let model = VacancyDiffusion::new(lattice, jump_rate);
-        let state = model.initial_state(0).map_err(|err| err.to_string())?;
-        let mut sim = Simulation::new(model, state, seed);
-        times.push(sim.time());
-        sq.push(sim.state().squared_displacement(lattice_parameter_m));
-        for _ in 0..steps {
-            match sim.step() {
-                Ok(Step::Fired { .. }) => {
-                    times.push(sim.time());
-                    sq.push(sim.state().squared_displacement(lattice_parameter_m));
+    let (times, sq) = py
+        .detach(move || -> Result<(Vec<f64>, Vec<f64>), String> {
+            let model = VacancyDiffusion::new(lattice, jump_rate);
+            let state = model.initial_state(0).map_err(|err| err.to_string())?;
+            let mut sim = Simulation::new(model, state, seed);
+            times.push(sim.time());
+            sq.push(sim.state().squared_displacement(lattice_parameter_m));
+            for _ in 0..steps {
+                match sim.step() {
+                    Ok(Step::Fired { .. }) => {
+                        times.push(sim.time());
+                        sq.push(sim.state().squared_displacement(lattice_parameter_m));
+                    }
+                    Ok(Step::Absorbed) => break,
+                    Err(err) => return Err(err.to_string()),
                 }
-                Ok(Step::Absorbed) => break,
-                Err(err) => return Err(err.to_string()),
             }
-        }
-        Ok((times, sq))
-    });
-    result.map_err(runtime_error)
+            Ok((times, sq))
+        })
+        .map_err(runtime_error)?;
+    Ok((
+        f64s_to_pybytes(py, &times)?.unbind(),
+        f64s_to_pybytes(py, &sq)?.unbind(),
+    ))
 }
 
 #[pyfunction]
@@ -508,7 +559,7 @@ fn run_fecr_transport(
             )
         }
         "tabulated" => {
-            let (model, sha) = build_tabulated_model(cells, temperature_k, &args)?;
+            let (model, sha) = build_tabulated_model(py, cells, temperature_k, &args)?;
             execute_transport(
                 py,
                 model,
@@ -582,7 +633,7 @@ fn run_kawasaki_anneal(
             execute_anneal(py, model, cr_count, sweeps, seed)
         }
         "tabulated" => {
-            let (model, _) = build_tabulated_model(cells, temperature_k, &args)?;
+            let (model, _) = build_tabulated_model(py, cells, temperature_k, &args)?;
             execute_anneal(py, model, cr_count, sweeps, seed)
         }
         other => Err(value_error(format!(
@@ -594,30 +645,37 @@ fn run_kawasaki_anneal(
 #[pyfunction]
 #[pyo3(signature = (barrier_set_json, *, temperature_k = None))]
 fn validate_barrier_set_json(
+    py: Python<'_>,
     barrier_set_json: &str,
     temperature_k: Option<f64>,
 ) -> PyResult<String> {
-    let set: BarrierSet =
-        serde_json::from_str(barrier_set_json).map_err(|e| value_error(e.to_string()))?;
-    match temperature_k {
-        Some(t) => set
-            .validate_at_temperature(t)
-            .map_err(|e| value_error(e.to_string()))?,
-        None => set.validate().map_err(|e| value_error(e.to_string()))?,
-    }
-    set.content_sha256().map_err(|e| value_error(e.to_string()))
+    py.detach(|| -> Result<String, String> {
+        let set: BarrierSet = serde_json::from_str(barrier_set_json).map_err(|e| e.to_string())?;
+        match temperature_k {
+            Some(t) => set.validate_at_temperature(t).map_err(|e| e.to_string())?,
+            None => set.validate().map_err(|e| e.to_string())?,
+        }
+        set.content_sha256().map_err(|e| e.to_string())
+    })
+    .map_err(value_error)
 }
 
 #[pyfunction]
-fn import_pymatgen_vasp_barriers_json(payload_json: &str) -> PyResult<String> {
-    let set = import_pymatgen_vasp_json(payload_json).map_err(|e| value_error(e.to_string()))?;
-    serde_json::to_string_pretty(&set).map_err(|e| value_error(e.to_string()))
+fn import_pymatgen_vasp_barriers_json(py: Python<'_>, payload_json: &str) -> PyResult<String> {
+    py.detach(|| -> Result<String, String> {
+        let set = import_pymatgen_vasp_json(payload_json).map_err(|e| e.to_string())?;
+        serde_json::to_string_pretty(&set).map_err(|e| e.to_string())
+    })
+    .map_err(value_error)
 }
 
 #[pyfunction]
-fn import_aiida_qe_barriers_json(payload_json: &str) -> PyResult<String> {
-    let set = import_aiida_qe_json(payload_json).map_err(|e| value_error(e.to_string()))?;
-    serde_json::to_string_pretty(&set).map_err(|e| value_error(e.to_string()))
+fn import_aiida_qe_barriers_json(py: Python<'_>, payload_json: &str) -> PyResult<String> {
+    py.detach(|| -> Result<String, String> {
+        let set = import_aiida_qe_json(payload_json).map_err(|e| e.to_string())?;
+        serde_json::to_string_pretty(&set).map_err(|e| e.to_string())
+    })
+    .map_err(value_error)
 }
 
 #[pymodule]
