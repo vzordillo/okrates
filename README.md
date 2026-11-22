@@ -347,7 +347,7 @@ box=[32, 8, 8] sites=4096 cr=410 T=600 K0=1e-3 dpa_end=1e-2 P=4096 seed=1
 final steps=91196 t=1.006787e1 dose=1.006787e-2 V=1 I=1 V_peak=1 I_peak=1 V_mean=0.0000 I_mean=0.0000 created=35 recombined=22 absorbed_V=12 absorbed_I=12 borrowed_fe=0 creation_attempts=40 floored_dumbbell=4440 floored_vacancy=2 us_per_step=8.57
 ```
 
-**Result (36-point `[32, 8, 8]` `573–873 K`, `1e-7..1e-3 dpa/s` extension map to `0.15 dpa`).** Gibbsian Cr excess S<sub>Cr</sub><sup>tot</sup> (the integrated excess Cr per unit grain-boundary area) captures the transition from Cr enrichment at low Cr and low `T` to net Cr depletion at higher Cr and `T`:
+**Result (36-point `[32, 8, 8]` `573–873 K`, `1e-7..1e-3 dpa/s` extension map to `0.15 dpa`).** Gibbsian Cr excess S<sub>Cr</sub><sup>tot</sup> (the Cr/Fe concentration-ratio excess integrated across the slab, in nm; multiplying by bulk Fe atomic density ρ<sub>Fe</sub> gives the areal Gibbsian excess in atoms/nm²) captures the transition from Cr enrichment at low Cr and low `T` to net Cr depletion at higher Cr and `T`:
 
 | Nominal Cr | S<sub>Cr</sub><sup>tot</sup> at `573 K` (nm) | S<sub>Cr</sub><sup>tot</sup> at `873 K` (nm) | GB T<sup>∗</sup> (S<sub>Cr</sub><sup>tot</sup> = 0) (`K₀ = 1e-7..1e-3 dpa/s`) | Behaviour vs. Onsager baseline |
 |---:|---:|---:|---:|---|
