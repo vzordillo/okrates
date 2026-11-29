@@ -21,10 +21,10 @@ default is all eight). Run it against a release build (maturin develop
 --release); the full calculation is long.
 
 Lengths are in units of the lattice parameter (lattice_parameter_m = 1), so
-diffusivities are in a^2/s at the kMC vacancy fraction 1/N. The same
-calculation can be written with okrates.run_fecr_diffusion; this script uses
-the keyword wrapper okrates.fecr_diffusion, whose seeds and arguments give the
-recorded numbers.
+diffusivities are in a^2/s at the kMC vacancy fraction 1/N. Uses
+okrates.run_fecr_diffusion with origin_slope (t_equil = 0) so D_Cr_over_D_Fe_se
+accounts for paired Cr/Fe replica covariance via delete-1 jackknife while
+keeping the recorded seeds and estimators.
 """
 
 import math
@@ -66,31 +66,30 @@ def main() -> None:
         gamma0 = NU * math.exp(DS_MIG) * math.exp(-DH_MIG / kt)  # vacancy jump rate in pure Fe
         c_vac = math.exp(DS_FORM) * math.exp(-DH_FORM / kt)  # equilibrium vacancy fraction
         t0 = time.time()
-        r = okrates.fecr_diffusion(
-            cells=CELLS,
+        r = okrates.run_fecr_diffusion(
+            lattice=okrates.LatticeConfig(cells=CELLS, lattice_parameter_m=1.0),
+            energetics=okrates.Martinez2012Config(),
             cr_count=cr,
             temperature_k=temp,
-            t_end=jumps / (8 * gamma0),
-            k_count=K_COUNT,
-            lattice_parameter_m=1.0,
-            seed=8_000_000 + 1000 * i,
+            sampling=okrates.SamplingConfig(
+                t_end=jumps / (8 * gamma0),
+                sample_count=K_COUNT,
+                t_equil=0.0,
+                fit_method="origin_slope",
+            ),
             runs=runs,
-            anneal_sweeps=ANNEAL_SWEEPS,
-            energetics="martinez2012",
+            seed=8_000_000 + 1000 * i,
+            anneal=okrates.AnnealConfig(sweeps=ANNEAL_SWEEPS),
         )
-        if r["D_Fe"] == 0.0:
-            ratio = math.nan
-            ratio_se = math.nan
-        else:
-            ratio = r["D_Cr"] / r["D_Fe"]
-            ratio_se = math.hypot(r["D_Cr_se"], ratio * r["D_Fe_se"]) / r["D_Fe"]
+        ratio = r.D_Cr_over_D_Fe
+        ratio_se = r.D_Cr_over_D_Fe_se
         print(
             f"{cr} {temp:.2f} {1000 / temp:.2f} {gamma0:.6e} "
-            f"{r['D_Fe']:.6e} {r['D_Fe_se']:.2e} {r['D_Cr']:.6e} {r['D_Cr_se']:.2e} "
-            f"{r['D_v']:.6e} {r['D_v_se']:.2e} {r['f']:.5f} {r['f_se']:.5f} "
-            f"{ratio:.4f} {ratio_se:.4f} {N * r['D_Fe'] / gamma0:.5f} "
-            f"{N * c_vac * r['D_Fe']:.6e} {N * c_vac * r['D_Cr']:.6e} "
-            f"{r['mean_jumps']:.4g} {r['barrier_floor_activations']} {time.time() - t0:.1f}",
+            f"{r.D_Fe:.6e} {r.D_Fe_se:.2e} {r.D_Cr:.6e} {r.D_Cr_se:.2e} "
+            f"{r.D_v:.6e} {r.D_v_se:.2e} {r.f:.5f} {r.f_se:.5f} "
+            f"{ratio:.4f} {ratio_se:.4f} {N * r.D_Fe / gamma0:.5f} "
+            f"{N * c_vac * r.D_Fe:.6e} {N * c_vac * r.D_Cr:.6e} "
+            f"{r.mean_jumps:.4g} {r.barrier_floor_activations} {time.time() - t0:.1f}",
             flush=True,
         )
 
