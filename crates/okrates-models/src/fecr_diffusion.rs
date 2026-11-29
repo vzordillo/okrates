@@ -306,14 +306,128 @@ fn ldexp_f64(x: f64, exp: i32) -> f64 {
     }
 }
 
-fn scale_slope_ratio(raw_slope: f64, v_scale: f64, t_scale: f64) -> f64 {
-    if raw_slope == 0.0 || !raw_slope.is_finite() {
-        return raw_slope;
+#[inline]
+fn two_sum_f64(a: f64, b: f64) -> (f64, f64) {
+    let s = a + b;
+    let a_prime = s - b;
+    let b_prime = s - a_prime;
+    (s, (a - a_prime) + (b - b_prime))
+}
+
+#[inline]
+fn two_prod_f64(a: f64, b: f64) -> (f64, f64) {
+    let p = a * b;
+    (p, a.mul_add(b, -p))
+}
+
+/// Radix-2 scaled double-double `(hi + lo) * 2^exp` for overflow/underflow-immune fallback regression.
+#[derive(Clone, Copy, Debug)]
+struct ScaledDd {
+    hi: f64,
+    lo: f64,
+    exp: i32,
+}
+
+impl ScaledDd {
+    const ZERO: Self = Self {
+        hi: 0.0,
+        lo: 0.0,
+        exp: 0,
+    };
+
+    fn from_f64(x: f64) -> Self {
+        if x == 0.0 {
+            Self::ZERO
+        } else {
+            let (hi, exp) = frexp_f64(x);
+            Self { hi, lo: 0.0, exp }
+        }
     }
-    let (m_s, e_s) = frexp_f64(raw_slope);
-    let (m_v, e_v) = frexp_f64(v_scale);
-    let (m_t, e_t) = frexp_f64(t_scale);
-    ldexp_f64((m_s * m_v) / m_t, e_s + e_v - e_t)
+
+    fn normalize(hi: f64, lo: f64, exp: i32) -> Self {
+        let (s, e) = two_sum_f64(hi, lo);
+        if s == 0.0 {
+            return Self::ZERO;
+        }
+        let (m_hi, de) = frexp_f64(s);
+        let m_lo = ldexp_f64(e, -de);
+        Self {
+            hi: m_hi,
+            lo: m_lo,
+            exp: exp.saturating_add(de),
+        }
+    }
+
+    fn neg(self) -> Self {
+        Self {
+            hi: -self.hi,
+            lo: -self.lo,
+            exp: self.exp,
+        }
+    }
+
+    fn add(self, rhs: Self) -> Self {
+        if self.hi == 0.0 {
+            return rhs;
+        }
+        if rhs.hi == 0.0 {
+            return self;
+        }
+        let (a, b) = if self.exp > rhs.exp || (self.exp == rhs.exp && self.hi.abs() >= rhs.hi.abs())
+        {
+            (self, rhs)
+        } else {
+            (rhs, self)
+        };
+        let shift = a.exp.saturating_sub(b.exp);
+        if shift > 110 {
+            return a;
+        }
+        let b_hi = ldexp_f64(b.hi, -shift);
+        let b_lo = ldexp_f64(b.lo, -shift);
+        let (s1, e1) = two_sum_f64(a.hi, b_hi);
+        let (s2, e2) = two_sum_f64(a.lo, b_lo);
+        let (c_hi, c_lo) = two_sum_f64(s1, e1 + s2);
+        let (c_hi, c_lo) = two_sum_f64(c_hi, c_lo + e2);
+        Self::normalize(c_hi, c_lo, a.exp)
+    }
+
+    fn sub(self, rhs: Self) -> Self {
+        self.add(rhs.neg())
+    }
+
+    fn mul(self, rhs: Self) -> Self {
+        if self.hi == 0.0 || rhs.hi == 0.0 {
+            return Self::ZERO;
+        }
+        let (p, e) = two_prod_f64(self.hi, rhs.hi);
+        let (hi, lo) = two_sum_f64(p, e + self.hi * rhs.lo + self.lo * rhs.hi);
+        Self::normalize(hi, lo, self.exp.saturating_add(rhs.exp))
+    }
+
+    fn sum_sorted(mut terms: Vec<Self>) -> Self {
+        terms.retain(|t| t.hi != 0.0);
+        terms.sort_by(|a, b| {
+            b.exp
+                .cmp(&a.exp)
+                .then_with(|| b.hi.abs().total_cmp(&a.hi.abs()))
+        });
+        terms.into_iter().fold(Self::ZERO, Self::add)
+    }
+
+    fn div_to_f64(self, den: Self) -> f64 {
+        if den.hi == 0.0 {
+            return f64::NAN;
+        }
+        if self.hi == 0.0 {
+            return 0.0;
+        }
+        let q1 = self.hi / den.hi;
+        let (p, e) = two_prod_f64(q1, den.hi);
+        let rem = ((self.hi - p) - e) + self.lo - q1 * den.lo;
+        let q = q1 + rem / (den.hi + den.lo);
+        ldexp_f64(q, self.exp.saturating_sub(den.exp))
+    }
 }
 
 /// Through-origin slope `Sum(t_i v_i) / Sum(t_i^2)` (`NaN` on empty or mismatched slices).
@@ -321,42 +435,51 @@ pub fn origin_slope(times: &[f64], values: &[f64]) -> f64 {
     if times.is_empty() || times.len() != values.len() {
         return f64::NAN;
     }
-    let num: f64 = times.iter().zip(values).map(|(t, v)| t * v).sum();
+    let mut num = 0.0_f64;
+    let mut abs_num = 0.0_f64;
+    let mut subnormal_prod = false;
+    for (&t, &v) in times.iter().zip(values) {
+        let p = t * v;
+        if t != 0.0 && v != 0.0 && p.abs() < f64::MIN_POSITIVE {
+            subnormal_prod = true;
+        }
+        num += p;
+        abs_num += p.abs();
+    }
     let den: f64 = times.iter().map(|t| t * t).sum();
-    if num.is_finite()
+    if !subnormal_prod
+        && num.is_finite()
+        && abs_num.is_finite()
         && den.is_finite()
         && den >= 1e-290
-        && (num.abs() >= 1e-290 || values.iter().all(|&v| v == 0.0))
+        && ((num.abs() >= 1e-290 && num.abs() > 1e-12 * abs_num)
+            || times
+                .iter()
+                .zip(values)
+                .all(|(&t, &v)| t == 0.0 || v == 0.0))
     {
         return num / den;
     }
     if times.iter().any(|t| !t.is_finite()) || values.iter().any(|v| !v.is_finite()) {
         return f64::NAN;
     }
-    let t_scale = times.iter().fold(0.0_f64, |acc, &t| acc.max(t.abs()));
-    if t_scale == 0.0 {
+    let mut num_terms = Vec::with_capacity(times.len());
+    let mut den_terms = Vec::with_capacity(times.len());
+    for (&t, &v) in times.iter().zip(values) {
+        if t == 0.0 {
+            continue;
+        }
+        let t_dd = ScaledDd::from_f64(t);
+        den_terms.push(t_dd.mul(t_dd));
+        if v != 0.0 {
+            num_terms.push(t_dd.mul(ScaledDd::from_f64(v)));
+        }
+    }
+    let den_dd = ScaledDd::sum_sorted(den_terms);
+    if den_dd.hi == 0.0 {
         return f64::NAN;
     }
-    let den_u: f64 = times
-        .iter()
-        .map(|&t| {
-            let u = t / t_scale;
-            u * u
-        })
-        .sum();
-    if den_u == 0.0 || !den_u.is_finite() {
-        return f64::NAN;
-    }
-    let v_scale = values.iter().fold(0.0_f64, |acc, &v| acc.max(v.abs()));
-    if v_scale == 0.0 {
-        return 0.0;
-    }
-    let num_uw: f64 = times
-        .iter()
-        .zip(values)
-        .map(|(&t, &v)| (t / t_scale) * (v / v_scale))
-        .sum();
-    scale_slope_ratio(num_uw / den_u, v_scale, t_scale)
+    ScaledDd::sum_sorted(num_terms).div_to_f64(den_dd)
 }
 
 /// Ordinary least-squares slope with free intercept (`NaN` if `< 2` points or mismatched slices).
@@ -368,68 +491,102 @@ pub fn ols_slope(times: &[f64], values: &[f64]) -> f64 {
     let t0 = times[0];
     let mean_dt = times.iter().map(|&t| t - t0).sum::<f64>() / n;
     let mean_v = values.iter().sum::<f64>() / n;
-    let num: f64 = times
-        .iter()
-        .zip(values)
-        .map(|(&t, &v)| ((t - t0) - mean_dt) * (v - mean_v))
-        .sum();
+    let mut num = 0.0_f64;
+    let mut abs_num = 0.0_f64;
+    let mut subnormal_prod = false;
+    for (&t, &v) in times.iter().zip(values) {
+        let dt_c = (t - t0) - mean_dt;
+        let dv_c = v - mean_v;
+        let p = dt_c * dv_c;
+        if dt_c != 0.0 && dv_c != 0.0 && p.abs() < f64::MIN_POSITIVE {
+            subnormal_prod = true;
+        }
+        num += p;
+        abs_num += p.abs();
+    }
     let den: f64 = times.iter().map(|&t| ((t - t0) - mean_dt).powi(2)).sum();
-    if num.is_finite()
+    if !subnormal_prod
+        && num.is_finite()
+        && abs_num.is_finite()
         && den.is_finite()
         && den >= 1e-290
-        && (num.abs() >= 1e-290 || values.iter().all(|&v| v == values[0]))
+        && ((num.abs() >= 1e-290 && num.abs() > 1e-12 * abs_num)
+            || values.iter().all(|&v| v == values[0]))
     {
         return num / den;
     }
     if times.iter().any(|t| !t.is_finite()) || values.iter().any(|v| !v.is_finite()) {
         return f64::NAN;
     }
-    let dt_max = times
+
+    let max_abs_t = times.iter().fold(0.0_f64, |acc, &t| acc.max(t.abs()));
+    if max_abs_t == 0.0 {
+        return f64::NAN;
+    }
+    let max_span_t0 = times
         .iter()
         .fold(0.0_f64, |acc, &t| acc.max((t - t0).abs()));
-    if dt_max == 0.0 {
+    let t_ref = if max_span_t0.is_finite() && max_span_t0 <= 0.5 * max_abs_t {
+        ScaledDd::from_f64(t0)
+    } else {
+        ScaledDd::ZERO
+    };
+
+    let dt: Vec<ScaledDd> = times
+        .iter()
+        .map(|&t| ScaledDd::from_f64(t).sub(t_ref))
+        .collect();
+    let sum_dt = ScaledDd::sum_sorted(dt.clone());
+    let n_dd = ScaledDd::from_f64(n);
+
+    let mut dev_n = Vec::with_capacity(times.len());
+    let mut anchor_v: Option<f64> = None;
+    for (&d, &v) in dt.iter().zip(values) {
+        let dn = n_dd.mul(d).sub(sum_dt);
+        if dn.hi != 0.0 {
+            anchor_v = Some(match anchor_v {
+                Some(cur) if cur.abs() <= v.abs() => cur,
+                _ => v,
+            });
+        }
+        dev_n.push(dn);
+    }
+    let Some(v_ref_raw) = anchor_v else {
+        return f64::NAN;
+    };
+    let max_abs_v = dev_n
+        .iter()
+        .zip(values)
+        .filter(|(dn, _)| dn.hi != 0.0)
+        .fold(0.0_f64, |acc, (_, &v)| acc.max(v.abs()));
+    let max_span_v = dev_n
+        .iter()
+        .zip(values)
+        .filter(|(dn, _)| dn.hi != 0.0)
+        .fold(0.0_f64, |acc, (_, &v)| acc.max((v - v_ref_raw).abs()));
+    let v_ref = if max_span_v.is_finite() && max_span_v <= 0.5 * max_abs_v {
+        ScaledDd::from_f64(v_ref_raw)
+    } else {
+        ScaledDd::ZERO
+    };
+
+    let mut num_terms = Vec::with_capacity(times.len());
+    let mut den_terms = Vec::with_capacity(times.len());
+    for (&dn, &v) in dev_n.iter().zip(values) {
+        if dn.hi == 0.0 {
+            continue;
+        }
+        den_terms.push(dn.mul(dn));
+        let dv = ScaledDd::from_f64(v).sub(v_ref);
+        if dv.hi != 0.0 {
+            num_terms.push(dn.mul(dv));
+        }
+    }
+    let den_dd = ScaledDd::sum_sorted(den_terms);
+    if den_dd.hi == 0.0 {
         return f64::NAN;
     }
-    let (t_scale, u): (f64, Vec<f64>) = if dt_max.is_finite() {
-        (dt_max, times.iter().map(|&t| (t - t0) / dt_max).collect())
-    } else {
-        let t_max = times.iter().fold(0.0_f64, |acc, &t| acc.max(t.abs()));
-        (
-            t_max,
-            times.iter().map(|&t| (t / t_max) - (t0 / t_max)).collect(),
-        )
-    };
-    let mean_u = u.iter().sum::<f64>() / n;
-    let den_u: f64 = u.iter().map(|&ui| (ui - mean_u).powi(2)).sum();
-    if den_u == 0.0 || !den_u.is_finite() {
-        return f64::NAN;
-    }
-    let v0 = values[0];
-    let dv_max = values
-        .iter()
-        .fold(0.0_f64, |acc, &v| acc.max((v - v0).abs()));
-    if dv_max == 0.0 {
-        return 0.0;
-    }
-    let (v_scale, w): (f64, Vec<f64>) = if dv_max.is_finite() {
-        (dv_max, values.iter().map(|&v| (v - v0) / dv_max).collect())
-    } else {
-        let v_max = values.iter().fold(0.0_f64, |acc, &v| acc.max(v.abs()));
-        (
-            v_max,
-            values.iter().map(|&v| (v / v_max) - (v0 / v_max)).collect(),
-        )
-    };
-    if w.iter().all(|&wi| wi == w[0]) {
-        return 0.0;
-    }
-    let mean_w = w.iter().sum::<f64>() / n;
-    let num_uw: f64 = u
-        .iter()
-        .zip(&w)
-        .map(|(&ui, &wi)| (ui - mean_u) * (wi - mean_w))
-        .sum();
-    scale_slope_ratio(num_uw / den_u, v_scale, t_scale)
+    n_dd.mul(ScaledDd::sum_sorted(num_terms)).div_to_f64(den_dd)
 }
 
 /// Sample mean and standard error `s / sqrt(n)` with Bessel correction `n - 1`.
@@ -629,12 +786,14 @@ pub fn run_composition<E: Energetics + Clone + Sync>(
     run_transport(model, cr_count, seed_base, runs, &config, anneal_sweeps)
 }
 
-/// Ensemble means and standard errors `(mean, se)` of diffusivities, correlation factor `f`, and window drift.
+/// Ensemble means and standard errors `(mean, se)` of diffusivities, tracer ratio, correlation factor `f`, and window drift.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Summary {
     pub vacancy: (f64, f64),
     pub tracer: [(f64, f64); 2],
     pub tracer_all: (f64, f64),
+    /// Paired ratio-of-means `mean(D*_Cr) / mean(D*_Fe)` and delete-1 jackknife SE (`(NaN, NaN)` in pure Fe or pure Cr).
+    pub tracer_ratio: (f64, f64),
     pub collective: [(f64, f64); 3],
     /// Consistent ratio-of-means `n_atoms * mean(D*_all) / mean(D_v)` and delete-1 jackknife SE.
     pub f: (f64, f64),
@@ -643,7 +802,7 @@ pub struct Summary {
     pub window_drift_ratio: f64,
 }
 
-/// Reduces replica runs to ensemble `(mean, se)` transport coefficients (`tracer[1]` is `(NaN, NaN)` when `n_cr == 0`).
+/// Reduces replica runs to ensemble `(mean, se)` transport coefficients (`tracer[0]` is `(NaN, NaN)` when `n_cr >= n_atoms`; `tracer[1]` is `(NaN, NaN)` when `n_cr == 0`).
 pub fn summarize(runs: &[ReplicaRun], n_cr: usize, n_atoms: usize) -> Summary {
     let column = |f: &dyn Fn(&ReplicaEstimate) -> f64| {
         let values: Vec<f64> = runs.iter().map(|r| f(&r.estimate)).collect();
@@ -651,6 +810,13 @@ pub fn summarize(runs: &[ReplicaRun], n_cr: usize, n_atoms: usize) -> Summary {
     };
     let numerators: Vec<f64> = runs.iter().map(|r| r.estimate.tracer_all).collect();
     let denominators: Vec<f64> = runs.iter().map(|r| r.estimate.vacancy).collect();
+    let tracer_ratio = if n_cr == 0 || n_cr >= n_atoms {
+        (f64::NAN, f64::NAN)
+    } else {
+        let d_cr: Vec<f64> = runs.iter().map(|r| r.estimate.tracer[1]).collect();
+        let d_fe: Vec<f64> = runs.iter().map(|r| r.estimate.tracer[0]).collect();
+        jackknife_ratio_mean_se(&d_cr, &d_fe, 1.0)
+    };
     let window_drift_ratio = if runs
         .iter()
         .all(|r| r.early_tracer_all.is_some() && r.late_tracer_all.is_some())
@@ -672,7 +838,11 @@ pub fn summarize(runs: &[ReplicaRun], n_cr: usize, n_atoms: usize) -> Summary {
     Summary {
         vacancy: column(&|e| e.vacancy),
         tracer: [
-            column(&|e| e.tracer[0]),
+            if n_cr >= n_atoms {
+                (f64::NAN, f64::NAN)
+            } else {
+                column(&|e| e.tracer[0])
+            },
             if n_cr == 0 {
                 (f64::NAN, f64::NAN)
             } else {
@@ -680,6 +850,7 @@ pub fn summarize(runs: &[ReplicaRun], n_cr: usize, n_atoms: usize) -> Summary {
             },
         ],
         tracer_all: column(&|e| e.tracer_all),
+        tracer_ratio,
         collective: [
             column(&|e| e.collective[0]),
             column(&|e| e.collective[1]),

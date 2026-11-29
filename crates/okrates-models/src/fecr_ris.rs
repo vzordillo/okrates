@@ -12,6 +12,11 @@
 //! per Senninger et al. Eq. (3), each of the four compression-site dumbbell jump branches splits its
 //! transition rate equally (`1/2`) between the two symmetry-equivalent 60° final orientations (`z_eff = 4`).
 //! Frenkel-pair creation, I–V recombination, and sink absorption are driven or irreversible.
+//! Creation places an 11-site straight ⟨111⟩ replacement chain (vacancy at site 0, ⟨110⟩ dumbbell
+//! 10 nearest-neighbour steps away) with all 11 chain sites required to be non-sink lattice atoms;
+//! for a single (100) sink plane on `N_x >= 22` planes, point-defect birth rates are `0` on the sink
+//! plane (`d = 0`), `0.5×` interior on `1 <= |d| <= 10`, and `N_x / (N_x - 11)` of the box-average
+//! rate `k0 * N_sites` on `|d| >= 11`.
 //! When a jump lands on a sink site within [`RC_OFFSETS`] of an opposite defect, recombination takes
 //! precedence over sink absorption.
 //! Jump barriers apply a shared saddle-level floor `max(raw, max(0, ΔE))`.
@@ -2839,6 +2844,8 @@ impl Model for FeCrRis {
     }
 
     fn apply(&self, state: &mut Self::State, event: &Self::Event) -> Result<(), Self::Error> {
+        // Uncheckpointed diff scratch caches (`last_changed`, `last_records`) are cleared before
+        // direct transitions; `ReversibleModel::undo` restores them on incremental rollback.
         state.last_changed.clear();
         state.last_records.clear();
         self.apply_inner(state, event, None)

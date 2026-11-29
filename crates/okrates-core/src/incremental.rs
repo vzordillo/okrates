@@ -12,7 +12,9 @@ use crate::topology::SlotError;
 /// Complete binary tree of partial rate sums over a fixed slot count.
 ///
 /// Ancestors are recomputed directly from children on every update, making the tree
-/// independent of update history.
+/// independent of update history. Pairwise `f64` node sums preserve grouped rare-event
+/// subtrees whose combined rate exceeds `2^-53` of sibling subtrees, while a leaf at or
+/// below `2^-53` of its immediate sibling remains absorbed.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SumTree {
     len: usize,

@@ -503,7 +503,7 @@ fn fecr_ris_segregation_small() {
         without_timing_and_fit(&stdout),
         without_timing_and_fit(expected)
     );
-    // All 41 simulation observable and counter lines match bit-for-bit above; the two post-hoc
+    // All 42 simulation observable and counter lines match bit-for-bit above; the two post-hoc
     // golden-section exponential fit values depend on platform libm exp_m1/ln rounding (~3e-8
     // relative delta observed across targets), so check keys and 1e-6 relative tolerance.
     let got = segregation_fit_lines(&stdout);
@@ -744,7 +744,7 @@ fn reaction_network_small() {
          initial = [10, 40, 0, 0] k_bind = 0.02 k_unbind = 0.35 k_cat = 0.25\n\
          t_end = 5 runs = 8 seed = 42\n\
          mean_counts = [4.500000, 29.500000, 5.500000, 5.000000]\n\
-         mean_firings = [18.500000, 8.000000, 5.000000] mean_steps = 32.500000\n\
+         mean_firings = [18.500000, 8.000000, 5.000000] mean_steps = 31.500000\n\
          conservation = verified\n"
     );
 }
@@ -1001,4 +1001,121 @@ fn application_benchmark_bad_args() {
     assert_eq!(code, 1, "stderr: {stderr}");
     assert_eq!(stdout, "");
     assert!(stderr.contains("error: "), "stderr: {stderr}");
+}
+
+#[test]
+fn fecr_snapshot_small() {
+    let args = ["43", "7", "2", "1", "4", "2", "773"];
+    let (code, stdout, stderr) = run(example("fecr_snapshot").args(args));
+    assert_eq!(code, 0, "stderr: {stderr}");
+    assert_eq!(stderr, "");
+    let (_, stdout_repeat, _) = run(example("fecr_snapshot").args(args));
+    assert_eq!(stdout, stdout_repeat);
+
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines.len(), 5 * 434);
+
+    let expected_meta = [
+        ("anneal", "0", 0.0_f64, "0 0 0"),
+        ("anneal", "1", 0.0, "0 0 0"),
+        ("anneal", "2", 0.0, "0 0 0"),
+        (
+            "diffusion",
+            "2",
+            1.767_729_520_251_816_3e-10,
+            "2.855 -2.855 2.855",
+        ),
+        (
+            "diffusion",
+            "4",
+            1.925_844_287_180_948e-10,
+            "2.855 -2.855 2.855",
+        ),
+    ];
+    let mut frames_atoms: Vec<Vec<&str>> = Vec::with_capacity(5);
+    for (idx, &(exp_stage, exp_step, exp_time, exp_disp)) in expected_meta.iter().enumerate() {
+        let base = idx * 434;
+        assert_eq!(lines[base], "432");
+        let header = lines[base + 1];
+        assert!(header.starts_with(
+            "Lattice=\"17.13 0 0 0 17.13 0 0 0 17.13\" Properties=species:S:1:pos:R:3 pbc=\"T T T\" "
+        ));
+        assert!(header.contains(&format!("Stage={exp_stage} Step={exp_step} Time=")));
+        assert!(header.ends_with(&format!("VacancyDisp=\"{exp_disp}\"")));
+        let time_str = header
+            .split("Time=")
+            .nth(1)
+            .unwrap()
+            .split_whitespace()
+            .next()
+            .unwrap();
+        let t: f64 = time_str.parse().unwrap();
+        if exp_time == 0.0 {
+            assert_eq!(t, 0.0);
+        } else {
+            assert!(
+                ((t - exp_time) / exp_time).abs() <= 1e-12,
+                "t={t} vs {exp_time}"
+            );
+        }
+
+        let atoms = &lines[base + 2..base + 434];
+        let mut fe = 0_usize;
+        let mut cr = 0_usize;
+        let mut vac = 0_usize;
+        for &atom_line in atoms {
+            let mut parts = atom_line.split_whitespace();
+            match parts.next().unwrap() {
+                "Fe" => fe += 1,
+                "Cr" => cr += 1,
+                "V" => vac += 1,
+                other => panic!("unexpected species {other}"),
+            }
+            for _ in 0..3 {
+                let c: f64 = parts.next().unwrap().parse().unwrap();
+                assert!((0.0..17.13).contains(&c), "coord out of cell: {c}");
+            }
+            assert!(parts.next().is_none());
+        }
+        assert_eq!((fe, cr, vac), (388, 43, 1));
+        frames_atoms.push(atoms.to_vec());
+    }
+    assert_ne!(frames_atoms[0], frames_atoms[2]);
+    assert_ne!(frames_atoms[2], frames_atoms[3]);
+}
+
+#[test]
+fn fecr_snapshot_bad_args() {
+    let usage = "usage: fecr_snapshot <cr_count> <seed> <anneal_sweeps> <sweeps_per_frame> <jumps> <jumps_per_frame> <temperature_k>";
+    assert_usage_error(&mut example("fecr_snapshot"), usage);
+    assert_usage_error(
+        example("fecr_snapshot").args(["43", "7", "2", "1", "4", "2"]),
+        usage,
+    );
+    assert_usage_error(
+        example("fecr_snapshot").args(["43", "7", "2", "1", "4", "2", "773", "extra"]),
+        usage,
+    );
+    assert_usage_error(
+        example("fecr_snapshot").args(["43", "7", "2", "0", "4", "2", "773"]),
+        usage,
+    );
+    assert_usage_error(
+        example("fecr_snapshot").args(["43", "7", "2", "1", "4", "0", "773"]),
+        usage,
+    );
+    assert_usage_error(
+        example("fecr_snapshot").args(["bad", "7", "2", "1", "4", "2", "773"]),
+        usage,
+    );
+
+    for bad_runtime in [
+        ["432", "7", "2", "1", "4", "2", "773"],
+        ["43", "7", "2", "1", "4", "2", "-10"],
+    ] {
+        let (code, stdout, stderr) = run(example("fecr_snapshot").args(bad_runtime));
+        assert_eq!(code, 1, "stderr: {stderr}");
+        assert_eq!(stdout, "");
+        assert!(stderr.starts_with("error: "), "stderr: {stderr}");
+    }
 }

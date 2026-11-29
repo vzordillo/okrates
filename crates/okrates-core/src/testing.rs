@@ -220,11 +220,126 @@ fn is_strongly_connected(rates: &[Vec<f64>]) -> bool {
     reachable(false) == n && reachable(true) == n
 }
 
-/// Solves `Q^T pi = 0`, `sum_i pi_i = 1` for an irreducible finite-state CTMC rate matrix `rates[i][j]` (`i != j`).
+#[derive(Clone, Copy, Debug)]
+struct ScaledNonNeg {
+    m: f64,
+    e: i64,
+}
+
+impl ScaledNonNeg {
+    const ZERO: Self = Self { m: 0.0, e: 0 };
+
+    fn from_f64(x: f64) -> Self {
+        if x == 0.0 {
+            return Self::ZERO;
+        }
+        let (x_norm, bias_adj) = if x < f64::MIN_POSITIVE {
+            (x * (1_u64 << 54) as f64, -54_i64)
+        } else {
+            (x, 0_i64)
+        };
+        let bits = x_norm.to_bits();
+        let e = ((bits >> 52) & 0x7ff) as i64 - 1022 + bias_adj;
+        let m = f64::from_bits((bits & ((1_u64 << 52) - 1)) | (0x3fe_u64 << 52));
+        Self { m, e }
+    }
+
+    fn add(self, rhs: Self) -> Self {
+        if self.m == 0.0 {
+            return rhs;
+        }
+        if rhs.m == 0.0 {
+            return self;
+        }
+        let (hi, lo) = if self.e >= rhs.e {
+            (self, rhs)
+        } else {
+            (rhs, self)
+        };
+        let diff = hi.e - lo.e;
+        if diff > 54 {
+            return hi;
+        }
+        let sum = hi.m + lo.m * 0.5_f64.powi(diff as i32);
+        if sum >= 1.0 {
+            Self {
+                m: 0.5 * sum,
+                e: hi.e + 1,
+            }
+        } else {
+            Self { m: sum, e: hi.e }
+        }
+    }
+
+    fn mul(self, rhs: Self) -> Self {
+        if self.m == 0.0 || rhs.m == 0.0 {
+            return Self::ZERO;
+        }
+        let prod = self.m * rhs.m;
+        if prod < 0.5 {
+            Self {
+                m: 2.0 * prod,
+                e: self.e + rhs.e - 1,
+            }
+        } else {
+            Self {
+                m: prod,
+                e: self.e + rhs.e,
+            }
+        }
+    }
+
+    fn div(self, rhs: Self) -> Self {
+        assert!(rhs.m > 0.0, "ScaledNonNeg division by zero");
+        if self.m == 0.0 {
+            return Self::ZERO;
+        }
+        let quot = self.m / rhs.m;
+        if quot >= 1.0 {
+            Self {
+                m: 0.5 * quot,
+                e: self.e - rhs.e + 1,
+            }
+        } else {
+            Self {
+                m: quot,
+                e: self.e - rhs.e,
+            }
+        }
+    }
+
+    fn abs_rel_diff(self, rhs: Self) -> f64 {
+        let (hi, lo) = if self.e > rhs.e || (self.e == rhs.e && self.m >= rhs.m) {
+            (self, rhs)
+        } else {
+            (rhs, self)
+        };
+        if hi.m == 0.0 {
+            return 0.0;
+        }
+        let diff = hi.e - lo.e;
+        if diff > 54 {
+            return 1.0;
+        }
+        (hi.m - lo.m * 0.5_f64.powi(diff as i32)).abs() / hi.m
+    }
+
+    fn to_f64(self) -> f64 {
+        if self.m == 0.0 || self.e < -1075 {
+            return 0.0;
+        }
+        let e1 = self.e.clamp(-1020, 1023) as i32;
+        let e2 = (self.e - e1 as i64).clamp(-1022, 1023) as i32;
+        (self.m * 2.0_f64.powi(e1)) * 2.0_f64.powi(e2)
+    }
+}
+
+/// Solves `Q^T pi = 0`, `sum_i pi_i = 1` for an irreducible finite-state CTMC rate matrix `rates[i][j]` (`i != j`)
+/// via subtraction-free Grassmann–Taksar–Heyman state reduction (*Oper. Res.* **33**, 1107, 1985).
 pub fn solve_stationary_ctmc(rates: &[Vec<f64>]) -> Vec<f64> {
     let n = rates.len();
     assert!(n >= 1, "solve_stationary_ctmc requires at least one state");
-    let mut rate_scale = 0.0_f64;
+    let mut has_positive = false;
     for (i, row) in rates.iter().enumerate() {
         assert_eq!(row.len(), n);
         assert!(
@@ -238,7 +353,9 @@ pub fn solve_stationary_ctmc(rates: &[Vec<f64>]) -> Vec<f64> {
                     r.is_finite() && r >= 0.0,
                     "CTMC off-diagonal rate rates[{i}][{j}] must be finite and non-negative, got {r}"
                 );
-                rate_scale = rate_scale.max(r);
+                if r > 0.0 {
+                    has_positive = true;
+                }
             }
         }
     }
@@ -246,73 +363,88 @@ pub fn solve_stationary_ctmc(rates: &[Vec<f64>]) -> Vec<f64> {
         return vec![1.0];
     }
     assert!(
-        rate_scale > 0.0 && is_strongly_connected(rates),
+        has_positive && is_strongly_connected(rates),
         "CTMC rate matrix is reducible"
     );
 
-    let mut qt = vec![vec![0.0; n]; n];
-    let mut a = vec![vec![0.0; n + 1]; n + 1];
-    for i in 0..n {
-        let mut out_sum = 0.0;
-        for (j, &r) in rates[i].iter().enumerate() {
-            if i != j {
-                let r_norm = r / rate_scale;
-                out_sum += r_norm;
-                qt[j][i] += r_norm;
-                a[j][i] += r_norm;
-            }
-        }
-        qt[i][i] -= out_sum;
-        a[i][i] -= out_sum;
-    }
-    for cell in a[n].iter_mut().take(n) {
-        *cell = 1.0;
-    }
-    a[n][n] = 1.0;
+    let orig: Vec<Vec<ScaledNonNeg>> = (0..n)
+        .map(|i| {
+            (0..n)
+                .map(|j| {
+                    if i == j {
+                        ScaledNonNeg::ZERO
+                    } else {
+                        ScaledNonNeg::from_f64(rates[i][j])
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    let mut w = orig.clone();
 
-    for col in 0..n {
-        let mut pivot = col;
-        for row in (col + 1)..=n {
-            if a[row][col].abs() > a[pivot][col].abs() {
-                pivot = row;
+    for k in (1..n).rev() {
+        let mut s = ScaledNonNeg::ZERO;
+        for &wkj in &w[k][..k] {
+            s = s.add(wkj);
+        }
+        assert!(s.m > 0.0, "CTMC state reduction encountered isolated block");
+        for row in w.iter_mut().take(k) {
+            row[k] = row[k].div(s);
+        }
+        let wk_prefix = w[k][..k].to_vec();
+        for (i, row) in w.iter_mut().enumerate().take(k) {
+            let wik = row[k];
+            if wik.m == 0.0 {
+                continue;
             }
-        }
-        a.swap(col, pivot);
-        let diag = a[col][col];
-        assert!(diag.abs() > 1e-13, "singular CTMC generator");
-        for val in &mut a[col][col..=n] {
-            *val /= diag;
-        }
-        let pivot_row = a[col][col..=n].to_vec();
-        for (row_idx, row) in a.iter_mut().enumerate() {
-            if row_idx != col {
-                let factor = row[col];
-                for (dst, &src) in row[col..=n].iter_mut().zip(&pivot_row) {
-                    *dst -= factor * src;
+            for (j, &wkj) in wk_prefix.iter().enumerate() {
+                if i != j && wkj.m > 0.0 {
+                    row[j] = row[j].add(wik.mul(wkj));
                 }
             }
         }
     }
 
-    let mut pi: Vec<f64> = (0..n)
-        .map(|i| {
-            let v = a[i][n];
-            assert!(v >= -1e-12, "negative stationary weight pi[{i}] = {v}");
-            v.max(0.0)
-        })
-        .collect();
-    let norm_sum: f64 = pi.iter().sum();
-    for p in &mut pi {
-        *p /= norm_sum;
+    let mut u = vec![ScaledNonNeg::ZERO; n];
+    u[0] = ScaledNonNeg::from_f64(1.0);
+    let mut norm = u[0];
+    for j in 1..n {
+        let mut sum = ScaledNonNeg::ZERO;
+        for i in 0..j {
+            sum = sum.add(u[i].mul(w[i][j]));
+        }
+        u[j] = sum;
+        norm = norm.add(sum);
     }
-    let residual = qt
-        .iter()
-        .map(|row| row.iter().zip(&pi).map(|(q, p)| q * p).sum::<f64>().abs())
-        .fold(0.0_f64, f64::max);
+
+    let pi_scaled: Vec<ScaledNonNeg> = u.into_iter().map(|ui| ui.div(norm)).collect();
+    let tol = (n as f64) * 1e-12;
+    for i in 0..n {
+        let mut inflow = ScaledNonNeg::ZERO;
+        let mut out_rate = ScaledNonNeg::ZERO;
+        for j in 0..n {
+            if i != j {
+                inflow = inflow.add(pi_scaled[j].mul(orig[j][i]));
+                out_rate = out_rate.add(orig[i][j]);
+            }
+        }
+        let outflow = pi_scaled[i].mul(out_rate);
+        let rel_err = inflow.abs_rel_diff(outflow);
+        assert!(
+            rel_err <= tol,
+            "CTMC flow balance residual {rel_err:e} at state {i} exceeds {tol:e}"
+        );
+    }
+
+    let mut pi: Vec<f64> = pi_scaled.into_iter().map(ScaledNonNeg::to_f64).collect();
+    let sum_pi: f64 = pi.iter().sum();
     assert!(
-        residual <= 1e-11,
-        "CTMC stationary residual {residual:e} exceeds tolerance"
+        sum_pi.is_finite() && (sum_pi - 1.0).abs() <= 1e-12,
+        "CTMC stationary distribution failed normalization (sum={sum_pi})"
     );
+    for p in &mut pi {
+        *p /= sum_pi;
+    }
     pi
 }
 

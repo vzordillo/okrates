@@ -462,4 +462,77 @@ fn slope_estimators_recover_representable_ratios_across_extreme_regimes() {
     let sym_v = [0.0, 0.0, -1.0e308, 1.0e308, 0.0];
     assert!(((ols_slope(&sym_t, &sym_v) - 1.0e-18) / 1.0e-18).abs() <= 1e-12);
     assert!((ols_slope(&t_308, &v_opp) - 2.0).abs() <= 1e-12);
+
+    // 5. Zero-leverage outlier (`t_i == 0` in origin_slope, `t_i == mean(t)` in ols_slope)
+    // and >200-decade intra-slice dynamic range do not crush finite slopes to 0.0.
+    assert!(((origin_slope(&[0.0, 1.0e-200], &[1.0e308, 2.0e-200]) - 2.0) / 2.0).abs() <= 1e-12);
+    assert!(
+        ((origin_slope(&[1.0e-200, 1.0e200], &[1.0e300, 0.0]) - 1.0e-300) / 1.0e-300).abs()
+            <= 1e-12
+    );
+    assert!(
+        ((ols_slope(&[-1.0, 0.0, 1.0], &[-1.0e-20, 1.0e308, 1.0e-20]) - 1.0e-20) / 1.0e-20).abs()
+            <= 1e-12
+    );
+    assert!(
+        ((ols_slope(&[-3.0, -2.0, 0.0, 1.0, 4.0], &[0.0, 0.0, 1.0e100, 0.0, 4.0]) - (8.0 / 15.0))
+            / (8.0 / 15.0))
+            .abs()
+            <= 1e-12
+    );
+    assert!(
+        ((ols_slope(
+            &[-1.0e200, -1.0e-200, 1.0e-200, 1.0e200],
+            &[0.0, -1.0e300, 1.0e300, 0.0]
+        ) - 1.0e-300)
+            / 1.0e-300)
+            .abs()
+            <= 1e-12
+    );
+}
+
+#[test]
+fn summarize_reports_nan_for_pure_cr_d_fe_and_paired_jackknife_tracer_ratio() {
+    use okrates_models::fecr_diffusion::ReplicaRun;
+
+    // Pure Cr (`n_cr == n_atoms`) leaves D*_Fe and D*_Cr/D*_Fe undefined (`NaN`), matching pure Fe for D*_Cr.
+    let pure_cr_model = FeCrModel::new(
+        BccLattice::new([2, 2, 2]).unwrap(),
+        PairEnergetics::illustrative(),
+        1.0e13,
+        800.0,
+    )
+    .unwrap();
+    let cfg = TransportConfig::from_origin(1.0e-6, 4, 2.855e-10);
+    let pure_cr_runs = run_transport(&pure_cr_model, 15, 42, 4, &cfg, 0).unwrap();
+    let pure_cr_sum = summarize(&pure_cr_runs, 15, 15);
+    assert!(pure_cr_sum.tracer[0].0.is_nan() && pure_cr_sum.tracer[0].1.is_nan());
+    assert!(pure_cr_sum.tracer[1].0.is_finite() && pure_cr_sum.tracer[1].1.is_finite());
+    assert!(pure_cr_sum.tracer_ratio.0.is_nan() && pure_cr_sum.tracer_ratio.1.is_nan());
+
+    // Positively correlated replica estimates have strictly smaller paired jackknife SE than independent quadrature.
+    let correlated: Vec<ReplicaRun> = [1.0, 2.0, 3.0, 4.0]
+        .into_iter()
+        .map(|s| ReplicaRun {
+            estimate: ReplicaEstimate {
+                tracer: [s, 2.0 * s],
+                tracer_all: 1.5 * s,
+                collective: [s, 0.0, 2.0 * s],
+                s: 3.0 * s,
+                vacancy: s,
+            },
+            early_tracer_all: None,
+            late_tracer_all: None,
+            fired: 10,
+            anneal_energy: Vec::new(),
+            final_sro_alpha1: None,
+        })
+        .collect();
+    let corr_sum = summarize(&correlated, 1, 2);
+    assert!((corr_sum.tracer_ratio.0 - 2.0).abs() <= 1e-15);
+    assert!(
+        corr_sum.tracer_ratio.1 <= 1e-15,
+        "got {}",
+        corr_sum.tracer_ratio.1
+    );
 }

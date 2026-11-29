@@ -498,3 +498,136 @@ fn imported_dft_temp_range_is_enforced_by_fecr_model() {
         Err(FeCrError::BarrierTable(msg)) if msg.contains("outside [500, 1100] K")
     ));
 }
+
+#[test]
+fn tabulated_cycle_consistency_distinguishes_driven_fallback_from_conservative_table() {
+    use okrates_models::tabulated::TabulatedEnergetics;
+    use okrates_schema::{BarrierRecord, BarrierSet};
+
+    let lattice = BccLattice::new([3, 3, 3]).unwrap();
+    // Closed 4-step rhombic vacancy loop [0,0,0] -> [1,1,1] -> [2,0,0] -> [1,-1,-1] -> [0,0,0].
+    let v0 = lattice.site_at([0, 0, 0]).unwrap();
+    let s1 = lattice.site_at([1, 1, 1]).unwrap();
+    let s2 = lattice.site_at([2, 0, 0]).unwrap();
+    let s3 = lattice.site_at([1, 5, 5]).unwrap();
+    let dir_of = |from: usize, to: usize| {
+        lattice
+            .neighbors(from)
+            .iter()
+            .position(|&nb| nb == to)
+            .unwrap()
+    };
+    let walk = [
+        dir_of(v0, s1),
+        dir_of(s1, s2),
+        dir_of(s2, s3),
+        dir_of(s3, v0),
+    ];
+
+    let mut occ = vec![Species::Fe; lattice.site_count()];
+    occ[v0] = Species::Vacancy;
+    occ[lattice.site_at([5, 1, 1]).unwrap()] = Species::Cr;
+    occ[lattice.site_at([1, 5, 1]).unwrap()] = Species::Cr;
+    occ[lattice.site_at([2, 2, 2]).unwrap()] = Species::Cr;
+
+    // Partial table passing BarrierSet::validate() with wildcard fallback violates Kolmogorov's cycle criterion.
+    let nonconservative = TabulatedEnergetics::new(
+        BarrierSet::new(
+            "driven_fallback",
+            1e-9,
+            vec![
+                BarrierRecord {
+                    id: "fe_01".to_string(),
+                    migrating_species: "Fe".to_string(),
+                    env_key: "cr_atom=0,cr_vac=1".to_string(),
+                    forward_barrier_ev: 0.70,
+                    reverse_barrier_ev: 0.60,
+                    delta_energy_ev: 0.10,
+                    attempt_frequency_hz: 1.0e13,
+                    reverse_attempt_frequency_hz: None,
+                    barrier_std_ev: None,
+                    temp_range_k: None,
+                    provenance: None,
+                },
+                BarrierRecord {
+                    id: "fe_default".to_string(),
+                    migrating_species: "Fe".to_string(),
+                    env_key: "*".to_string(),
+                    forward_barrier_ev: 0.65,
+                    reverse_barrier_ev: 0.65,
+                    delta_energy_ev: 0.0,
+                    attempt_frequency_hz: 1.0e13,
+                    reverse_attempt_frequency_hz: None,
+                    barrier_std_ev: None,
+                    temp_range_k: None,
+                    provenance: None,
+                },
+                BarrierRecord {
+                    id: "cr_default".to_string(),
+                    migrating_species: "Cr".to_string(),
+                    env_key: "*".to_string(),
+                    forward_barrier_ev: 0.58,
+                    reverse_barrier_ev: 0.58,
+                    delta_energy_ev: 0.0,
+                    attempt_frequency_hz: 1.0e13,
+                    reverse_attempt_frequency_hz: None,
+                    barrier_std_ev: None,
+                    temp_range_k: None,
+                    provenance: None,
+                },
+            ],
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert!(!nonconservative.is_globally_conservative(1e-9));
+    let (cycle_de, cycle_ln) = nonconservative
+        .cycle_log_rate_ratio(&lattice, &occ, &walk, 800.0)
+        .unwrap();
+    let kt = okrates_models::vacancy::BOLTZMANN_EV_PER_K * 800.0;
+    assert!((cycle_de - 0.10).abs() <= 1e-14, "cycle_de={cycle_de}");
+    assert!((cycle_ln + 0.10 / kt).abs() <= 1e-12, "cycle_ln={cycle_ln}");
+    assert!((cycle_ln.exp() - 0.234_437_85).abs() <= 1e-6);
+
+    // Non-closed walk is rejected cleanly.
+    assert!(matches!(
+        nonconservative.cycle_log_rate_ratio(&lattice, &occ, &walk[..3], 800.0),
+        Err(FeCrError::BarrierTable(msg)) if msg.contains("does not close")
+    ));
+
+    // Complete 1NN pair table with delta_E(sp, ca, cv) = c_sp * (cv - ca) is globally conservative.
+    let mut conservative_records = Vec::new();
+    for (sp, e0, c_sp, nu) in [
+        ("Fe", 0.65_f64, 0.02_f64, 1.0e13),
+        ("Cr", 0.58, -0.015, 1.2e13),
+    ] {
+        for ca in 0..=7_u8 {
+            for cv in ca..=7_u8 {
+                let de = c_sp * (f64::from(cv) - f64::from(ca));
+                conservative_records.push(BarrierRecord {
+                    id: format!("{sp}_{ca}_{cv}"),
+                    migrating_species: sp.to_string(),
+                    env_key: format!("cr_atom={ca},cr_vac={cv}"),
+                    forward_barrier_ev: e0 + 0.5 * de,
+                    reverse_barrier_ev: e0 - 0.5 * de,
+                    delta_energy_ev: de,
+                    attempt_frequency_hz: nu,
+                    reverse_attempt_frequency_hz: None,
+                    barrier_std_ev: None,
+                    temp_range_k: None,
+                    provenance: None,
+                });
+            }
+        }
+    }
+    let conservative = TabulatedEnergetics::new(
+        BarrierSet::new("conservative_1nn", 1e-12, conservative_records).unwrap(),
+    )
+    .unwrap();
+    assert!(conservative.is_globally_conservative(1e-12));
+    let (cons_de, cons_ln) = conservative
+        .cycle_log_rate_ratio(&lattice, &occ, &walk, 800.0)
+        .unwrap();
+    assert!(cons_de.abs() <= 1e-14, "cons_de={cons_de}");
+    assert!(cons_ln.abs() <= 1e-13, "cons_ln={cons_ln}");
+}

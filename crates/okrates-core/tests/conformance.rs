@@ -642,6 +642,32 @@ fn ctmc_solvers_and_statistics_handle_extreme_scales_and_stiff_generators() {
         assert!((pi[0] - 0.75).abs() < 1e-14, "exp={exp}, pi={pi:?}");
         assert!((pi[1] - 0.25).abs() < 1e-14, "exp={exp}, pi={pi:?}");
     }
+    for eps in [1.0e-14, 1.0e-50, 1.0e-200] {
+        let pi = solve_stationary_ctmc(&[
+            vec![0.0, 1.0, 0.0],
+            vec![1.0, 0.0, eps],
+            vec![0.0, eps, 0.0],
+        ]);
+        for (i, &p) in pi.iter().enumerate() {
+            assert!(
+                (p - 1.0 / 3.0).abs() < 1e-14,
+                "eps={eps:e}, state {i}, pi={pi:?}"
+            );
+        }
+    }
+    let extreme_ladder = solve_stationary_ctmc(&[
+        vec![0.0, 1.0e200, 0.0],
+        vec![1.0e-200, 0.0, 1.0e200],
+        vec![0.0, 1.0e-200, 0.0],
+    ]);
+    assert_eq!(extreme_ladder, vec![0.0, 0.0, 1.0]);
+    let multiscale_cycle = solve_stationary_ctmc(&[
+        vec![0.0, 1.0, 1.0e-18],
+        vec![1.0e-18, 0.0, 1.0e-16],
+        vec![1.0e-16, 1.0, 0.0],
+    ]);
+    assert!((multiscale_cycle.iter().sum::<f64>() - 1.0).abs() < 1e-14);
+    assert!(multiscale_cycle.iter().all(|&p| p > 0.0 && p.is_finite()));
 
     let huge = mat_exp(&[vec![-1e308, 1e308], vec![0.0, 0.0]]);
     assert_eq!(huge, vec![vec![0.0, 1.0], vec![0.0, 1.0]]);
@@ -807,4 +833,69 @@ fn chi2_u128_sum_and_mat_exp_per_row_scaling() {
         (got_row0_sum - expected_row0_sum).abs() < 1e-14,
         "got {got_row0_sum}, expected {expected_row0_sum}"
     );
+}
+
+#[test]
+fn sub_ulp_rare_channels_tree_grouping_vs_direct_sequential_sum() {
+    use okrates_core::{CatalogBackend, DirectCatalog};
+    use std::convert::Infallible;
+
+    struct FixedRatesModel(Vec<f64>);
+
+    impl Model for FixedRatesModel {
+        type State = ();
+        type Event = usize;
+        type Error = Infallible;
+
+        fn enumerate_events(&self, _: &(), emit: &mut dyn FnMut(usize, f64)) {
+            for (i, &r) in self.0.iter().enumerate() {
+                emit(i, r);
+            }
+        }
+
+        fn apply(&self, _: &mut (), _: &usize) -> Result<(), Infallible> {
+            Ok(())
+        }
+    }
+
+    let rare = 2.0_f64.powi(-54);
+    let mut grouped = vec![1.0];
+    grouped.extend(std::iter::repeat_n(rare, 64));
+
+    // Sequential f64 partial sums absorb each 2^-54 channel into 1.0 (`1.0 + 2^-54 == 1.0`),
+    // whereas reversing the order accumulates the 64 rare channels (`2^-48`) before adding 1.0.
+    let mut direct_fwd = DirectCatalog::new();
+    let total_fwd = direct_fwd
+        .prepare_total(&FixedRatesModel(grouped.clone()), &())
+        .unwrap()
+        .unwrap();
+    assert_eq!(total_fwd, 1.0);
+    let u_tail = f64::from_bits(1.0_f64.to_bits() - 1);
+    assert_eq!(
+        CatalogBackend::<FixedRatesModel>::select(&direct_fwd, u_tail, total_fwd),
+        0
+    );
+
+    let mut reversed = grouped.clone();
+    reversed.reverse();
+    let mut direct_rev = DirectCatalog::new();
+    let total_rev = direct_rev
+        .prepare_total(&FixedRatesModel(reversed), &())
+        .unwrap()
+        .unwrap();
+    assert_eq!(total_rev, 1.0 + 64.0 * rare);
+    assert!(
+        CatalogBackend::<FixedRatesModel>::select(&direct_rev, 2.0_f64.powi(-50), total_rev) < 64
+    );
+
+    // SumTree pairwise reduction preserves the grouped rare-subtree mass (`total > 1.0`), while
+    // interleaving `[1.0, 2^-54, 1.0, 2^-54]` absorbs each leaf into its immediate sibling `1.0`.
+    let tree_grouped = SumTree::new(&grouped);
+    assert!(tree_grouped.total() > 1.0);
+    assert!(tree_grouped.select(u_tail) >= 1);
+
+    let tree_interleaved = SumTree::new(&[1.0, rare, 1.0, rare]);
+    assert_eq!(tree_interleaved.total(), 2.0);
+    assert_eq!(tree_interleaved.select(0.25), 0);
+    assert_eq!(tree_interleaved.select(u_tail), 2);
 }

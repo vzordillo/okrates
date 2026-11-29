@@ -127,7 +127,7 @@ fn main() {
         Ok::<ReplicaOutcome, String>(ReplicaOutcome {
             final_counts: final_state.counts,
             fired_counts: final_state.fired_counts,
-            steps: traj.fired_steps,
+            steps: traj.steps_in_window,
         })
     });
 
