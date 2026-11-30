@@ -630,4 +630,74 @@ fn tabulated_cycle_consistency_distinguishes_driven_fallback_from_conservative_t
         .unwrap();
     assert!(cons_de.abs() <= 1e-14, "cons_de={cons_de}");
     assert!(cons_ln.abs() <= 1e-13, "cons_ln={cons_ln}");
+
+    // Large barrier difference (> 709 k_B T) where `kf / kr` overflows `f64` must still yield
+    // finite `kf.ln() - kr.ln()` on a closed walk when both `kf` and `kr` are finite positive.
+    let stiff = TabulatedEnergetics::new(
+        BarrierSet::new(
+            "stiff_ratio",
+            1e-12,
+            vec![
+                BarrierRecord {
+                    id: "fe_stiff".to_string(),
+                    migrating_species: "Fe".to_string(),
+                    env_key: "cr_atom=1,cr_vac=2".to_string(),
+                    forward_barrier_ev: 0.05,
+                    reverse_barrier_ev: 6.25,
+                    delta_energy_ev: -6.20,
+                    attempt_frequency_hz: 1.0e13,
+                    reverse_attempt_frequency_hz: None,
+                    barrier_std_ev: None,
+                    temp_range_k: None,
+                    provenance: None,
+                },
+                BarrierRecord {
+                    id: "fe_default".to_string(),
+                    migrating_species: "Fe".to_string(),
+                    env_key: "*".to_string(),
+                    forward_barrier_ev: 0.65,
+                    reverse_barrier_ev: 0.65,
+                    delta_energy_ev: 0.0,
+                    attempt_frequency_hz: 1.0e13,
+                    reverse_attempt_frequency_hz: None,
+                    barrier_std_ev: None,
+                    temp_range_k: None,
+                    provenance: None,
+                },
+                BarrierRecord {
+                    id: "cr_default".to_string(),
+                    migrating_species: "Cr".to_string(),
+                    env_key: "*".to_string(),
+                    forward_barrier_ev: 0.58,
+                    reverse_barrier_ev: 0.58,
+                    delta_energy_ev: 0.0,
+                    attempt_frequency_hz: 1.0e13,
+                    reverse_attempt_frequency_hz: None,
+                    barrier_std_ev: None,
+                    temp_range_k: None,
+                    provenance: None,
+                },
+            ],
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let stiff_model = FeCrModel::new(lattice.clone(), stiff.clone(), 1.0e13, 100.0).unwrap();
+    let mut stiff_state = stiff_model.state(occ.clone()).unwrap();
+    let kf_stiff = stiff_model.rate(&stiff_state, walk[0]);
+    stiff_model
+        .apply(&mut stiff_state, &FeCrJump { direction: walk[0] })
+        .unwrap();
+    let kr_stiff = stiff_model.rate(&stiff_state, 7 - walk[0]);
+    assert!(kf_stiff.is_finite() && kf_stiff > 0.0);
+    assert!(kr_stiff.is_finite() && kr_stiff > 0.0);
+    assert!((kf_stiff / kr_stiff).is_infinite());
+    let (stiff_de, stiff_ln) = stiff
+        .cycle_log_rate_ratio(&lattice, &occ, &[walk[0], 7 - walk[0]], 100.0)
+        .unwrap();
+    assert!(stiff_de.abs() <= 1e-14, "stiff_de={stiff_de}");
+    assert!(
+        stiff_ln.is_finite() && stiff_ln.abs() <= 1e-11,
+        "stiff_ln={stiff_ln}"
+    );
 }

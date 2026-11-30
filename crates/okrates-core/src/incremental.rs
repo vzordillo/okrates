@@ -13,8 +13,8 @@ use crate::topology::SlotError;
 ///
 /// Ancestors are recomputed directly from children on every update, making the tree
 /// independent of update history. Pairwise `f64` node sums preserve grouped rare-event
-/// subtrees whose combined rate exceeds `2^-53` of sibling subtrees, while a leaf at or
-/// below `2^-53` of its immediate sibling remains absorbed.
+/// subtrees whose combined rate advances the sibling sum, whereas a leaf below half an ULP
+/// of its immediate sibling (with exact half-ULP ties rounded to even) may be absorbed.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SumTree {
     len: usize,

@@ -359,9 +359,10 @@ impl TabulatedEnergetics {
         self.resolve_env(sp, cs, ca, cv)
     }
 
-    /// Checks whether resolved energy steps satisfy `delta_E(sp, cs, ca, cv) = c_sp * (cv - ca)`
-    /// across all BCC `(cs, ca, cv)` shells within `tolerance_ev` (necessary and sufficient for a
-    /// path-independent configuration potential on periodic BCC cells `>= 3x3x3`).
+    /// Checks whether resolved energy steps satisfy the linear 1NN pair-bond relation
+    /// `delta_E(sp, cs, ca, cv) = c_sp * (cv - ca)` across all BCC `(cs, ca, cv)` shells within
+    /// `tolerance_ev` (sufficient for a path-independent configuration potential on periodic BCC
+    /// lattices, though nonlinear vacancy-coordination potentials can also be path-independent).
     pub fn is_globally_conservative(&self, tolerance_ev: f64) -> bool {
         if !tolerance_ev.is_finite() || tolerance_ev < 0.0 {
             return false;
@@ -443,7 +444,7 @@ impl TabulatedEnergetics {
                 )));
             }
             sum_delta_ev += resolved.delta_ev;
-            sum_ln_ratio += (kf / kr).ln();
+            sum_ln_ratio += kf.ln() - kr.ln();
         }
         if state.occupancy() != initial_occupancy {
             return Err(FeCrError::BarrierTable(

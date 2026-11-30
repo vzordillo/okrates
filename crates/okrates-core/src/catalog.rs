@@ -39,9 +39,9 @@ pub trait CatalogBackend<M: Model>: Sized {
 
 /// Linear-scan event catalog rebuilt on each step (`O(M)` per step).
 ///
-/// Accumulates rates sequentially in IEEE-754 `f64`; positive channels at or below `2^-53`
-/// of the running partial sum do not advance the cumulative bracket, making selection
-/// order-dependent across `> 2^53` rate ratios.
+/// Accumulates rates sequentially in IEEE-754 `f64`; positive channels below half an ULP
+/// of the running partial sum (with exact half-ULP ties rounded to even) may fail to advance
+/// the cumulative bracket, making selection order-dependent across extreme rate ratios.
 #[derive(Clone, Debug)]
 pub struct DirectCatalog<E> {
     events: Vec<E>,

@@ -2,8 +2,9 @@
 //! [`FeCrRis`].
 //!
 //! Measures planar Cr enrichment/depletion (`C_Cr^GB`, `C_Cr^bulk`), Senninger's `Cr/Fe`
-//! concentration-ratio excess `S_Cr^tot = sum_x (C_Cr(x)/C_Fe(x) - bulk_ratio) dx` and linear site-fraction
-//! excess `S_Cr^lin = sum_x (C_Cr(x) - C_Cr^bulk) dx` in nm following Senninger, Soisson,
+//! concentration-ratio excess `S_Cr^tot = sum_x (C_Cr(x)/C_Fe(x) - bulk_ratio) dx` and linear
+//! atomic-fraction excess `S_Cr^lin = sum_x (C_Cr(x) - C_Cr^bulk) dx` (with `C_Cr = Cr / (Fe + Cr)`)
+//! in nm following Senninger, Soisson,
 //! Martínez, Nastar, Fu, and Bréchet, *Acta Mater.* **103**, 1–11 (2016),
 //! doi:10.1016/j.actamat.2015.09.058 (Section 4.3, Figs. 5–8) and Wagner, Rehn, Wiedersich,
 //! and Naundorf, *Phys. Rev. B* **28**, 6780 (1983), continuous-time per-plane point-defect
@@ -285,9 +286,11 @@ pub struct SegregationMetrics {
 ///
 /// `S_Cr^tot` integrates `Cr(x) / Fe(x) - bulk_ratio` across planes whose periodic distance from
 /// `sink_plane` is compared against the bulk window `>= bulk_min_distance_planes` (Senninger et al.,
-/// 2016, Section 4.3, p. 7); `rho_Fe,bulk * S_Cr^tot` approximates Fe-referenced Gibbsian areal
-/// excess only under uniform planar Fe density, whereas `rho_site * S_Cr^lin` gives total-site-referenced
-/// areal excess on a fixed lattice.
+/// 2016, Section 4.3, p. 7), while `S_Cr^lin` integrates the planar atomic-fraction excess
+/// `C_Cr(x) - C_Cr^bulk` with `C_Cr(x) = Cr(x) / (Fe(x) + Cr(x))`; `rho_Fe,bulk * S_Cr^tot`
+/// approximates Fe-referenced Gibbsian areal excess under uniform planar Fe density, whereas
+/// `rho_site * S_Cr^lin` gives areal excess under uniform planar atom density (dilute-defect limit,
+/// since vacancies and dumbbells alter `Fe + Cr` per plane).
 pub fn compute_segregation_metrics(
     counts: &PlaneCounts,
     sink_plane: usize,

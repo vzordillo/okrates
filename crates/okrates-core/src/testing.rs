@@ -336,6 +336,10 @@ impl ScaledNonNeg {
 
 /// Solves `Q^T pi = 0`, `sum_i pi_i = 1` for an irreducible finite-state CTMC rate matrix `rates[i][j]` (`i != j`)
 /// via subtraction-free Grassmann–Taksar–Heyman state reduction (*Oper. Res.* **33**, 1107, 1985).
+///
+/// Componentwise relative flow balance is checked on the internal radix-2 scaled weights before
+/// converting to `f64`; positive stationary weights below the `f64` subnormal range may round to
+/// `0.0` in the returned vector.
 pub fn solve_stationary_ctmc(rates: &[Vec<f64>]) -> Vec<f64> {
     let n = rates.len();
     assert!(n >= 1, "solve_stationary_ctmc requires at least one state");

@@ -306,128 +306,339 @@ fn ldexp_f64(x: f64, exp: i32) -> f64 {
     }
 }
 
-#[inline]
-fn two_sum_f64(a: f64, b: f64) -> (f64, f64) {
-    let s = a + b;
-    let a_prime = s - b;
-    let b_prime = s - a_prime;
-    (s, (a - a_prime) + (b - b_prime))
+/// Exact dyadic decomposition `(-1)^neg * mant * 2^exp` of a nonzero finite `f64`
+/// with odd `1 <= mant < 2^53` and `exp in -1074..=1023`.
+fn exact_dyadic_f64(x: f64) -> Option<(bool, u64, i32)> {
+    debug_assert!(x.is_finite());
+    if x == 0.0 {
+        return None;
+    }
+    let bits = x.to_bits();
+    let neg = (bits >> 63) != 0;
+    let raw_exp = ((bits >> 52) & 0x7ff) as i32;
+    let frac = bits & ((1_u64 << 52) - 1);
+    let (mut mant, mut exp) = if raw_exp == 0 {
+        (frac, -1074)
+    } else {
+        ((1_u64 << 52) | frac, raw_exp - 1023 - 52)
+    };
+    let tz = mant.trailing_zeros();
+    mant >>= tz;
+    exp += tz as i32;
+    Some((neg, mant, exp))
 }
 
-#[inline]
-fn two_prod_f64(a: f64, b: f64) -> (f64, f64) {
-    let p = a * b;
-    (p, a.mul_add(b, -p))
+/// Exact unsigned integer (`little-endian u64` limbs, no trailing zeros) used strictly on
+/// extreme-scale / high-cancellation regression and jackknife fallback paths.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct BigUint {
+    limbs: Vec<u64>,
 }
 
-/// Radix-2 scaled double-double `(hi + lo) * 2^exp` for overflow/underflow-immune fallback regression.
-#[derive(Clone, Copy, Debug)]
-struct ScaledDd {
-    hi: f64,
-    lo: f64,
-    exp: i32,
+impl BigUint {
+    fn is_zero(&self) -> bool {
+        self.limbs.is_empty()
+    }
+
+    fn trim(&mut self) {
+        while self.limbs.last() == Some(&0) {
+            self.limbs.pop();
+        }
+    }
+
+    fn bit_len(&self) -> usize {
+        match self.limbs.last() {
+            None => 0,
+            Some(&top) => (self.limbs.len() - 1) * 64 + (64 - top.leading_zeros() as usize),
+        }
+    }
+
+    fn cmp_mag(&self, other: &Self) -> std::cmp::Ordering {
+        self.limbs
+            .len()
+            .cmp(&other.limbs.len())
+            .then_with(|| self.limbs.iter().rev().cmp(other.limbs.iter().rev()))
+    }
+
+    fn add_shifted_u128(&mut self, val: u128, shift_bits: usize) {
+        if val == 0 {
+            return;
+        }
+        let word_shift = shift_bits / 64;
+        let bit_shift = (shift_bits % 64) as u32;
+        let lo = val as u64;
+        let hi = (val >> 64) as u64;
+        let words = if bit_shift == 0 {
+            [lo, hi, 0]
+        } else {
+            [
+                lo << bit_shift,
+                (lo >> (64 - bit_shift)) | (hi << bit_shift),
+                hi >> (64 - bit_shift),
+            ]
+        };
+        if self.limbs.len() < word_shift + 3 {
+            self.limbs.resize(word_shift + 3, 0);
+        }
+        let mut carry = 0_u128;
+        for (offset, &w) in words.iter().enumerate() {
+            let idx = word_shift + offset;
+            let sum = u128::from(self.limbs[idx]) + u128::from(w) + carry;
+            self.limbs[idx] = sum as u64;
+            carry = sum >> 64;
+        }
+        let mut idx = word_shift + 3;
+        while carry != 0 {
+            if idx == self.limbs.len() {
+                self.limbs.push(carry as u64);
+                break;
+            }
+            let sum = u128::from(self.limbs[idx]) + carry;
+            self.limbs[idx] = sum as u64;
+            carry = sum >> 64;
+            idx += 1;
+        }
+        self.trim();
+    }
+
+    fn add(&self, rhs: &Self) -> Self {
+        let len = self.limbs.len().max(rhs.limbs.len());
+        let mut out = Vec::with_capacity(len + 1);
+        let mut carry = 0_u128;
+        for i in 0..len {
+            let a = *self.limbs.get(i).unwrap_or(&0);
+            let b = *rhs.limbs.get(i).unwrap_or(&0);
+            let sum = u128::from(a) + u128::from(b) + carry;
+            out.push(sum as u64);
+            carry = sum >> 64;
+        }
+        if carry != 0 {
+            out.push(carry as u64);
+        }
+        let mut res = Self { limbs: out };
+        res.trim();
+        res
+    }
+
+    fn sub_assign(&mut self, rhs: &Self) {
+        let mut borrow = 0_u64;
+        for i in 0..self.limbs.len() {
+            let b = *rhs.limbs.get(i).unwrap_or(&0);
+            let (d1, c1) = self.limbs[i].overflowing_sub(b);
+            let (d2, c2) = d1.overflowing_sub(borrow);
+            self.limbs[i] = d2;
+            borrow = u64::from(c1 || c2);
+        }
+        debug_assert_eq!(borrow, 0);
+        self.trim();
+    }
+
+    fn sub_abs(a: Self, b: Self) -> (bool, Self) {
+        match a.cmp_mag(&b) {
+            std::cmp::Ordering::Greater => {
+                let mut r = a;
+                r.sub_assign(&b);
+                (false, r)
+            }
+            std::cmp::Ordering::Less => {
+                let mut r = b;
+                r.sub_assign(&a);
+                (true, r)
+            }
+            std::cmp::Ordering::Equal => (false, Self::default()),
+        }
+    }
+
+    fn mul_u64(&self, k: u64) -> Self {
+        if self.is_zero() || k == 0 {
+            return Self::default();
+        }
+        let mut out = Vec::with_capacity(self.limbs.len() + 1);
+        let mut carry = 0_u128;
+        for &a in &self.limbs {
+            let prod = u128::from(a) * u128::from(k) + carry;
+            out.push(prod as u64);
+            carry = prod >> 64;
+        }
+        if carry != 0 {
+            out.push(carry as u64);
+        }
+        let mut res = Self { limbs: out };
+        res.trim();
+        res
+    }
+
+    fn mul(&self, rhs: &Self) -> Self {
+        if self.is_zero() || rhs.is_zero() {
+            return Self::default();
+        }
+        let mut out = vec![0_u64; self.limbs.len() + rhs.limbs.len()];
+        for (i, &a) in self.limbs.iter().enumerate() {
+            let mut carry = 0_u128;
+            for (j, &b) in rhs.limbs.iter().enumerate() {
+                let acc = u128::from(out[i + j]) + u128::from(a) * u128::from(b) + carry;
+                out[i + j] = acc as u64;
+                carry = acc >> 64;
+            }
+            out[i + rhs.limbs.len()] = carry as u64;
+        }
+        let mut res = Self { limbs: out };
+        res.trim();
+        res
+    }
+
+    fn shl_bits(&self, bits: usize) -> Self {
+        if self.is_zero() || bits == 0 {
+            return self.clone();
+        }
+        let word_shift = bits / 64;
+        let bit_shift = (bits % 64) as u32;
+        let mut out = vec![0_u64; word_shift + self.limbs.len() + usize::from(bit_shift > 0)];
+        if bit_shift == 0 {
+            out[word_shift..word_shift + self.limbs.len()].copy_from_slice(&self.limbs);
+        } else {
+            let mut carry = 0_u64;
+            for (i, &a) in self.limbs.iter().enumerate() {
+                out[word_shift + i] = (a << bit_shift) | carry;
+                carry = a >> (64 - bit_shift);
+            }
+            out[word_shift + self.limbs.len()] = carry;
+        }
+        let mut res = Self { limbs: out };
+        res.trim();
+        res
+    }
+
+    fn shr_one(&mut self) {
+        let len = self.limbs.len();
+        for i in 0..len {
+            let next = if i + 1 < len { self.limbs[i + 1] } else { 0 };
+            self.limbs[i] = (self.limbs[i] >> 1) | (next << 63);
+        }
+        self.trim();
+    }
 }
 
-impl ScaledDd {
-    const ZERO: Self = Self {
-        hi: 0.0,
-        lo: 0.0,
-        exp: 0,
+/// Exact signed accumulator built from separate positive and negative `BigUint` magnitudes.
+#[derive(Clone, Debug, Default)]
+struct SignedAcc {
+    pos: BigUint,
+    neg: BigUint,
+}
+
+impl SignedAcc {
+    fn add_shifted_u128(&mut self, neg: bool, val: u128, shift_bits: usize) {
+        if neg {
+            self.neg.add_shifted_u128(val, shift_bits);
+        } else {
+            self.pos.add_shifted_u128(val, shift_bits);
+        }
+    }
+
+    fn into_signed(self) -> (bool, BigUint) {
+        BigUint::sub_abs(self.pos, self.neg)
+    }
+}
+
+fn signed_add(neg_a: bool, a: BigUint, neg_b: bool, b: BigUint) -> (bool, BigUint) {
+    if neg_a == neg_b {
+        let sum = a.add(&b);
+        if sum.is_zero() {
+            (false, sum)
+        } else {
+            (neg_a, sum)
+        }
+    } else if neg_a {
+        BigUint::sub_abs(b, a)
+    } else {
+        BigUint::sub_abs(a, b)
+    }
+}
+
+/// Computes the exact IEEE-754 round-to-nearest-even `f64` for `(-1)^neg * (num / den) * 2^exp2`.
+fn div_round_to_f64(neg: bool, num: &BigUint, den: &BigUint, exp2: i32) -> f64 {
+    if den.is_zero() {
+        return f64::NAN;
+    }
+    if num.is_zero() {
+        return 0.0;
+    }
+    let bn = num.bit_len() as i64;
+    let bd = den.bit_len() as i64;
+    let mut e = i64::from(exp2) + (bn - bd);
+    let lt = if bn >= bd {
+        num.cmp_mag(&den.shl_bits((bn - bd) as usize)) == std::cmp::Ordering::Less
+    } else {
+        num.shl_bits((bd - bn) as usize).cmp_mag(den) == std::cmp::Ordering::Less
+    };
+    if lt {
+        e -= 1;
+    }
+    if e > 1023 {
+        return if neg {
+            f64::NEG_INFINITY
+        } else {
+            f64::INFINITY
+        };
+    }
+    if e < -1075 {
+        return 0.0;
+    }
+
+    let ulp_exp = (e - 52).max(-1074);
+    let shift = i64::from(exp2) - ulp_exp;
+    let (mut rem, d) = if shift >= 0 {
+        (num.shl_bits(shift as usize), den.clone())
+    } else {
+        (num.clone(), den.shl_bits((-shift) as usize))
     };
 
-    fn from_f64(x: f64) -> Self {
-        if x == 0.0 {
-            Self::ZERO
+    let mut q = 0_u64;
+    if e >= ulp_exp {
+        let top_bit = (e - ulp_exp) as u32;
+        let mut d_shifted = d.shl_bits(top_bit as usize);
+        for bit in (0..=top_bit).rev() {
+            if rem.cmp_mag(&d_shifted) != std::cmp::Ordering::Less {
+                rem.sub_assign(&d_shifted);
+                q |= 1_u64 << bit;
+            }
+            if bit > 0 {
+                d_shifted.shr_one();
+            }
+        }
+    }
+
+    let twice_rem = rem.shl_bits(1);
+    let round_up = match twice_rem.cmp_mag(&d) {
+        std::cmp::Ordering::Greater => true,
+        std::cmp::Ordering::Equal => (q & 1) == 1,
+        std::cmp::Ordering::Less => false,
+    };
+    if round_up {
+        q += 1;
+    }
+    if q == 0 {
+        return 0.0;
+    }
+    let sign_bit = u64::from(neg) << 63;
+    if ulp_exp == -1074 && q < (1_u64 << 52) {
+        return f64::from_bits(sign_bit | q);
+    }
+    let (final_q, final_e) = if q == (1_u64 << 53) {
+        (q >> 1, ulp_exp + 53)
+    } else {
+        (q, ulp_exp + 52)
+    };
+    if final_e > 1023 {
+        return if neg {
+            f64::NEG_INFINITY
         } else {
-            let (hi, exp) = frexp_f64(x);
-            Self { hi, lo: 0.0, exp }
-        }
-    }
-
-    fn normalize(hi: f64, lo: f64, exp: i32) -> Self {
-        let (s, e) = two_sum_f64(hi, lo);
-        if s == 0.0 {
-            return Self::ZERO;
-        }
-        let (m_hi, de) = frexp_f64(s);
-        let m_lo = ldexp_f64(e, -de);
-        Self {
-            hi: m_hi,
-            lo: m_lo,
-            exp: exp.saturating_add(de),
-        }
-    }
-
-    fn neg(self) -> Self {
-        Self {
-            hi: -self.hi,
-            lo: -self.lo,
-            exp: self.exp,
-        }
-    }
-
-    fn add(self, rhs: Self) -> Self {
-        if self.hi == 0.0 {
-            return rhs;
-        }
-        if rhs.hi == 0.0 {
-            return self;
-        }
-        let (a, b) = if self.exp > rhs.exp || (self.exp == rhs.exp && self.hi.abs() >= rhs.hi.abs())
-        {
-            (self, rhs)
-        } else {
-            (rhs, self)
+            f64::INFINITY
         };
-        let shift = a.exp.saturating_sub(b.exp);
-        if shift > 110 {
-            return a;
-        }
-        let b_hi = ldexp_f64(b.hi, -shift);
-        let b_lo = ldexp_f64(b.lo, -shift);
-        let (s1, e1) = two_sum_f64(a.hi, b_hi);
-        let (s2, e2) = two_sum_f64(a.lo, b_lo);
-        let (c_hi, c_lo) = two_sum_f64(s1, e1 + s2);
-        let (c_hi, c_lo) = two_sum_f64(c_hi, c_lo + e2);
-        Self::normalize(c_hi, c_lo, a.exp)
     }
-
-    fn sub(self, rhs: Self) -> Self {
-        self.add(rhs.neg())
-    }
-
-    fn mul(self, rhs: Self) -> Self {
-        if self.hi == 0.0 || rhs.hi == 0.0 {
-            return Self::ZERO;
-        }
-        let (p, e) = two_prod_f64(self.hi, rhs.hi);
-        let (hi, lo) = two_sum_f64(p, e + self.hi * rhs.lo + self.lo * rhs.hi);
-        Self::normalize(hi, lo, self.exp.saturating_add(rhs.exp))
-    }
-
-    fn sum_sorted(mut terms: Vec<Self>) -> Self {
-        terms.retain(|t| t.hi != 0.0);
-        terms.sort_by(|a, b| {
-            b.exp
-                .cmp(&a.exp)
-                .then_with(|| b.hi.abs().total_cmp(&a.hi.abs()))
-        });
-        terms.into_iter().fold(Self::ZERO, Self::add)
-    }
-
-    fn div_to_f64(self, den: Self) -> f64 {
-        if den.hi == 0.0 {
-            return f64::NAN;
-        }
-        if self.hi == 0.0 {
-            return 0.0;
-        }
-        let q1 = self.hi / den.hi;
-        let (p, e) = two_prod_f64(q1, den.hi);
-        let rem = ((self.hi - p) - e) + self.lo - q1 * den.lo;
-        let q = q1 + rem / (den.hi + den.lo);
-        ldexp_f64(q, self.exp.saturating_sub(den.exp))
-    }
+    let biased_exp = (final_e + 1023) as u64;
+    let mant = final_q & ((1_u64 << 52) - 1);
+    f64::from_bits(sign_bit | (biased_exp << 52) | mant)
 }
 
 /// Through-origin slope `Sum(t_i v_i) / Sum(t_i^2)` (`NaN` on empty or mismatched slices).
@@ -458,28 +669,44 @@ pub fn origin_slope(times: &[f64], values: &[f64]) -> f64 {
                 .zip(values)
                 .all(|(&t, &v)| t == 0.0 || v == 0.0))
     {
-        return num / den;
+        let q = num / den;
+        if num == 0.0 || (q.is_finite() && q.abs() >= f64::MIN_POSITIVE) {
+            return q;
+        }
     }
     if times.iter().any(|t| !t.is_finite()) || values.iter().any(|v| !v.is_finite()) {
         return f64::NAN;
     }
-    let mut num_terms = Vec::with_capacity(times.len());
-    let mut den_terms = Vec::with_capacity(times.len());
-    for (&t, &v) in times.iter().zip(values) {
-        if t == 0.0 {
-            continue;
-        }
-        let t_dd = ScaledDd::from_f64(t);
-        den_terms.push(t_dd.mul(t_dd));
-        if v != 0.0 {
-            num_terms.push(t_dd.mul(ScaledDd::from_f64(v)));
-        }
-    }
-    let den_dd = ScaledDd::sum_sorted(den_terms);
-    if den_dd.hi == 0.0 {
+    let t_dyadic: Vec<Option<(bool, u64, i32)>> =
+        times.iter().map(|&t| exact_dyadic_f64(t)).collect();
+    let Some(min_t_exp) = t_dyadic.iter().flatten().map(|&(_, _, e)| e).min() else {
         return f64::NAN;
+    };
+    let v_dyadic: Vec<Option<(bool, u64, i32)>> =
+        values.iter().map(|&v| exact_dyadic_f64(v)).collect();
+    let Some(min_v_exp) = v_dyadic.iter().flatten().map(|&(_, _, e)| e).min() else {
+        return 0.0;
+    };
+
+    let mut s_tt = BigUint::default();
+    let mut s_tv = SignedAcc::default();
+    for (&td, &vd) in t_dyadic.iter().zip(&v_dyadic) {
+        let Some((tn, tm, te)) = td else {
+            continue;
+        };
+        let dt_shift = (te - min_t_exp) as usize;
+        s_tt.add_shifted_u128(u128::from(tm) * u128::from(tm), 2 * dt_shift);
+        if let Some((vn, vm, ve)) = vd {
+            let dv_shift = (ve - min_v_exp) as usize;
+            s_tv.add_shifted_u128(
+                tn ^ vn,
+                u128::from(tm) * u128::from(vm),
+                dt_shift + dv_shift,
+            );
+        }
     }
-    ScaledDd::sum_sorted(num_terms).div_to_f64(den_dd)
+    let (num_neg, num_mag) = s_tv.into_signed();
+    div_round_to_f64(num_neg, &num_mag, &s_tt, min_v_exp - min_t_exp)
 }
 
 /// Ordinary least-squares slope with free intercept (`NaN` if `< 2` points or mismatched slices).
@@ -513,80 +740,75 @@ pub fn ols_slope(times: &[f64], values: &[f64]) -> f64 {
         && ((num.abs() >= 1e-290 && num.abs() > 1e-12 * abs_num)
             || values.iter().all(|&v| v == values[0]))
     {
-        return num / den;
+        let q = num / den;
+        if num == 0.0 || (q.is_finite() && q.abs() >= f64::MIN_POSITIVE) {
+            return q;
+        }
     }
     if times.iter().any(|t| !t.is_finite()) || values.iter().any(|v| !v.is_finite()) {
         return f64::NAN;
     }
-
-    let max_abs_t = times.iter().fold(0.0_f64, |acc, &t| acc.max(t.abs()));
-    if max_abs_t == 0.0 {
+    if times.iter().all(|&t| t == times[0]) {
         return f64::NAN;
     }
-    let max_span_t0 = times
-        .iter()
-        .fold(0.0_f64, |acc, &t| acc.max((t - t0).abs()));
-    let t_ref = if max_span_t0.is_finite() && max_span_t0 <= 0.5 * max_abs_t {
-        ScaledDd::from_f64(t0)
-    } else {
-        ScaledDd::ZERO
-    };
-
-    let dt: Vec<ScaledDd> = times
-        .iter()
-        .map(|&t| ScaledDd::from_f64(t).sub(t_ref))
-        .collect();
-    let sum_dt = ScaledDd::sum_sorted(dt.clone());
-    let n_dd = ScaledDd::from_f64(n);
-
-    let mut dev_n = Vec::with_capacity(times.len());
-    let mut anchor_v: Option<f64> = None;
-    for (&d, &v) in dt.iter().zip(values) {
-        let dn = n_dd.mul(d).sub(sum_dt);
-        if dn.hi != 0.0 {
-            anchor_v = Some(match anchor_v {
-                Some(cur) if cur.abs() <= v.abs() => cur,
-                _ => v,
-            });
-        }
-        dev_n.push(dn);
+    if values.iter().all(|&v| v == values[0]) {
+        return 0.0;
     }
-    let Some(v_ref_raw) = anchor_v else {
+
+    let t_dyadic: Vec<Option<(bool, u64, i32)>> =
+        times.iter().map(|&t| exact_dyadic_f64(t)).collect();
+    let Some(min_t_exp) = t_dyadic.iter().flatten().map(|&(_, _, e)| e).min() else {
         return f64::NAN;
     };
-    let max_abs_v = dev_n
-        .iter()
-        .zip(values)
-        .filter(|(dn, _)| dn.hi != 0.0)
-        .fold(0.0_f64, |acc, (_, &v)| acc.max(v.abs()));
-    let max_span_v = dev_n
-        .iter()
-        .zip(values)
-        .filter(|(dn, _)| dn.hi != 0.0)
-        .fold(0.0_f64, |acc, (_, &v)| acc.max((v - v_ref_raw).abs()));
-    let v_ref = if max_span_v.is_finite() && max_span_v <= 0.5 * max_abs_v {
-        ScaledDd::from_f64(v_ref_raw)
-    } else {
-        ScaledDd::ZERO
+    let v_dyadic: Vec<Option<(bool, u64, i32)>> =
+        values.iter().map(|&v| exact_dyadic_f64(v)).collect();
+    let Some(min_v_exp) = v_dyadic.iter().flatten().map(|&(_, _, e)| e).min() else {
+        return 0.0;
     };
 
-    let mut num_terms = Vec::with_capacity(times.len());
-    let mut den_terms = Vec::with_capacity(times.len());
-    for (&dn, &v) in dev_n.iter().zip(values) {
-        if dn.hi == 0.0 {
-            continue;
-        }
-        den_terms.push(dn.mul(dn));
-        let dv = ScaledDd::from_f64(v).sub(v_ref);
-        if dv.hi != 0.0 {
-            num_terms.push(dn.mul(dv));
+    let mut s_t = SignedAcc::default();
+    let mut s_v = SignedAcc::default();
+    let mut s_tt = BigUint::default();
+    let mut s_tv = SignedAcc::default();
+    for (&td, &vd) in t_dyadic.iter().zip(&v_dyadic) {
+        if let Some((tn, tm, te)) = td {
+            let dt_shift = (te - min_t_exp) as usize;
+            s_t.add_shifted_u128(tn, u128::from(tm), dt_shift);
+            s_tt.add_shifted_u128(u128::from(tm) * u128::from(tm), 2 * dt_shift);
+            if let Some((vn, vm, ve)) = vd {
+                let dv_shift = (ve - min_v_exp) as usize;
+                s_v.add_shifted_u128(vn, u128::from(vm), dv_shift);
+                s_tv.add_shifted_u128(
+                    tn ^ vn,
+                    u128::from(tm) * u128::from(vm),
+                    dt_shift + dv_shift,
+                );
+            }
+        } else if let Some((vn, vm, ve)) = vd {
+            let dv_shift = (ve - min_v_exp) as usize;
+            s_v.add_shifted_u128(vn, u128::from(vm), dv_shift);
         }
     }
-    let den_dd = ScaledDd::sum_sorted(den_terms);
-    if den_dd.hi == 0.0 {
+
+    let n_u64 = times.len() as u64;
+    let (st_neg, st_mag) = s_t.into_signed();
+    let (sv_neg, sv_mag) = s_v.into_signed();
+    let (stv_neg, stv_mag) = s_tv.into_signed();
+
+    let (den_neg, den_mag) = BigUint::sub_abs(s_tt.mul_u64(n_u64), st_mag.mul(&st_mag));
+    debug_assert!(!den_neg);
+    if den_mag.is_zero() {
         return f64::NAN;
     }
-    n_dd.mul(ScaledDd::sum_sorted(num_terms)).div_to_f64(den_dd)
+
+    let prod_neg = st_neg ^ sv_neg;
+    let (num_neg, num_mag) = signed_add(
+        stv_neg,
+        stv_mag.mul_u64(n_u64),
+        !prod_neg,
+        st_mag.mul(&sv_mag),
+    );
+    div_round_to_f64(num_neg, &num_mag, &den_mag, min_v_exp - min_t_exp)
 }
 
 /// Sample mean and standard error `s / sqrt(n)` with Bessel correction `n - 1`.
@@ -605,28 +827,251 @@ pub fn mean_se(values: &[f64]) -> (f64, f64) {
     (mean, (variance / n).sqrt())
 }
 
-/// Ratio-of-means `scale * mean(u) / mean(v)` and delete-1 jackknife standard error.
-pub fn jackknife_ratio_mean_se(numerators: &[f64], denominators: &[f64], scale: f64) -> (f64, f64) {
+fn exact_jackknife_ratio_mean_se(
+    numerators: &[f64],
+    denominators: &[f64],
+    scale: f64,
+) -> (f64, f64) {
     let r = numerators.len();
-    if r == 0 || r != denominators.len() {
+    let u_dyadic: Vec<Option<(bool, u64, i32)>> =
+        numerators.iter().map(|&x| exact_dyadic_f64(x)).collect();
+    let v_dyadic: Vec<Option<(bool, u64, i32)>> =
+        denominators.iter().map(|&x| exact_dyadic_f64(x)).collect();
+    let Some(min_v_exp) = v_dyadic.iter().flatten().map(|&(_, _, e)| e).min() else {
+        return (f64::NAN, f64::NAN);
+    };
+    let min_u_exp = u_dyadic
+        .iter()
+        .flatten()
+        .map(|&(_, _, e)| e)
+        .min()
+        .unwrap_or(0);
+
+    let mut sum_u_acc = SignedAcc::default();
+    let mut sum_v_acc = SignedAcc::default();
+    for (&ud, &vd) in u_dyadic.iter().zip(&v_dyadic) {
+        if let Some((un, um, ue)) = ud {
+            sum_u_acc.add_shifted_u128(un, u128::from(um), (ue - min_u_exp) as usize);
+        }
+        if let Some((vn, vm, ve)) = vd {
+            sum_v_acc.add_shifted_u128(vn, u128::from(vm), (ve - min_v_exp) as usize);
+        }
+    }
+    let (sum_u_neg, sum_u_mag) = sum_u_acc.into_signed();
+    let (sum_v_neg, sum_v_mag) = sum_v_acc.into_signed();
+    if sum_v_mag.is_zero() {
         return (f64::NAN, f64::NAN);
     }
-    let sum_u: f64 = numerators.iter().sum();
-    let sum_v: f64 = denominators.iter().sum();
-    if sum_v == 0.0 || !sum_u.is_finite() || !sum_v.is_finite() {
+
+    let Some((scale_neg, scale_mant, scale_exp)) = exact_dyadic_f64(scale) else {
+        if r < 2 {
+            return (0.0, f64::NAN);
+        }
+        for &vd in &v_dyadic {
+            let (_, dm) = if let Some((vn, vm, ve)) = vd {
+                let mut item = BigUint::default();
+                item.add_shifted_u128(u128::from(vm), (ve - min_v_exp) as usize);
+                signed_add(sum_v_neg, sum_v_mag.clone(), !vn, item)
+            } else {
+                (sum_v_neg, sum_v_mag.clone())
+            };
+            if dm.is_zero() {
+                return (0.0, f64::NAN);
+            }
+        }
+        return (0.0, 0.0);
+    };
+
+    let ratio = div_round_to_f64(
+        sum_u_neg ^ sum_v_neg ^ scale_neg,
+        &sum_u_mag.mul_u64(scale_mant),
+        &sum_v_mag,
+        (min_u_exp - min_v_exp) + scale_exp,
+    );
+    if !ratio.is_finite() {
         return (f64::NAN, f64::NAN);
     }
-    let ratio = scale * (sum_u / sum_v);
     if r < 2 {
         return (ratio, f64::NAN);
     }
+
     let mut loo = Vec::with_capacity(r);
-    for (&u, &v) in numerators.iter().zip(denominators) {
-        let den_minus = sum_v - v;
-        if den_minus == 0.0 {
+    for (&ud, &vd) in u_dyadic.iter().zip(&v_dyadic) {
+        let (dn, dm) = if let Some((vn, vm, ve)) = vd {
+            let mut item = BigUint::default();
+            item.add_shifted_u128(u128::from(vm), (ve - min_v_exp) as usize);
+            signed_add(sum_v_neg, sum_v_mag.clone(), !vn, item)
+        } else {
+            (sum_v_neg, sum_v_mag.clone())
+        };
+        if dm.is_zero() {
             return (ratio, f64::NAN);
         }
-        loo.push(scale * ((sum_u - u) / den_minus));
+        let (un, um) = if let Some((in_neg, im, ie)) = ud {
+            let mut item = BigUint::default();
+            item.add_shifted_u128(u128::from(im), (ie - min_u_exp) as usize);
+            signed_add(sum_u_neg, sum_u_mag.clone(), !in_neg, item)
+        } else {
+            (sum_u_neg, sum_u_mag.clone())
+        };
+        let val = div_round_to_f64(
+            un ^ dn ^ scale_neg,
+            &um.mul_u64(scale_mant),
+            &dm,
+            (min_u_exp - min_v_exp) + scale_exp,
+        );
+        if !val.is_finite() {
+            return (ratio, f64::NAN);
+        }
+        loo.push(val);
+    }
+    let mean_loo = loo.iter().sum::<f64>() / r as f64;
+    let factor = (r - 1) as f64 / r as f64;
+    let var = factor * loo.iter().map(|&x| (x - mean_loo).powi(2)).sum::<f64>();
+    (ratio, var.sqrt())
+}
+
+/// Ratio-of-means `scale * mean(u) / mean(v)` and delete-1 jackknife standard error.
+pub fn jackknife_ratio_mean_se(numerators: &[f64], denominators: &[f64], scale: f64) -> (f64, f64) {
+    let r = numerators.len();
+    if r == 0 || r != denominators.len() || !scale.is_finite() {
+        return (f64::NAN, f64::NAN);
+    }
+    let mut max_abs = 0.0_f64;
+    for (&u, &v) in numerators.iter().zip(denominators) {
+        if !u.is_finite() || !v.is_finite() {
+            return (f64::NAN, f64::NAN);
+        }
+        max_abs = max_abs.max(u.abs()).max(v.abs());
+    }
+    if max_abs == 0.0 {
+        return (f64::NAN, f64::NAN);
+    }
+
+    let (_, max_exp) = frexp_f64(max_abs);
+    let shift = if max_exp > 500 {
+        500 - max_exp
+    } else if max_exp < -500 {
+        -500 - max_exp
+    } else {
+        0
+    };
+
+    // Well-conditioned normal-scale fast path preserving bit-exact summation order on standard ensembles.
+    if shift == 0 {
+        let sum_u: f64 = numerators.iter().sum();
+        let sum_v: f64 = denominators.iter().sum();
+        let sum_abs_u: f64 = numerators.iter().map(|x| x.abs()).sum();
+        let sum_abs_v: f64 = denominators.iter().map(|x| x.abs()).sum();
+        if sum_abs_v == 0.0 {
+            return (f64::NAN, f64::NAN);
+        }
+        if sum_u.is_finite()
+            && sum_v.is_finite()
+            && sum_abs_u.is_finite()
+            && sum_abs_v.is_finite()
+            && sum_v.abs() > 1e-6 * sum_abs_v
+            && (sum_abs_u == 0.0 || sum_u.abs() > 1e-6 * sum_abs_u)
+        {
+            let ratio = scale * (sum_u / sum_v);
+            if ratio.is_finite() {
+                if r < 2 {
+                    return (ratio, f64::NAN);
+                }
+                let mut loo = Vec::with_capacity(r);
+                let mut well_conditioned = true;
+                for (&u, &v) in numerators.iter().zip(denominators) {
+                    let num_minus = sum_u - u;
+                    let den_minus = sum_v - v;
+                    if den_minus.abs() <= 1e-6 * sum_abs_v
+                        || (sum_abs_u > 0.0 && num_minus.abs() <= 1e-6 * sum_abs_u)
+                    {
+                        well_conditioned = false;
+                        break;
+                    }
+                    let val = scale * (num_minus / den_minus);
+                    if !val.is_finite() {
+                        well_conditioned = false;
+                        break;
+                    }
+                    loo.push(val);
+                }
+                if well_conditioned {
+                    let mean_loo = loo.iter().sum::<f64>() / r as f64;
+                    let factor = (r - 1) as f64 / r as f64;
+                    let var = factor * loo.iter().map(|&x| (x - mean_loo).powi(2)).sum::<f64>();
+                    return (ratio, var.sqrt());
+                }
+            }
+        }
+    }
+
+    let mut u_s = Vec::with_capacity(r);
+    let mut v_s = Vec::with_capacity(r);
+    let mut any_underflow = false;
+    let mut sum_abs_v = 0.0_f64;
+    for (&u, &v) in numerators.iter().zip(denominators) {
+        let us = ldexp_f64(u, shift);
+        let vs = ldexp_f64(v, shift);
+        if (u != 0.0 && us == 0.0) || (v != 0.0 && vs == 0.0) {
+            any_underflow = true;
+        }
+        sum_abs_v += vs.abs();
+        u_s.push(us);
+        v_s.push(vs);
+    }
+    if any_underflow || !sum_abs_v.is_finite() {
+        return exact_jackknife_ratio_mean_se(numerators, denominators, scale);
+    }
+
+    let mut prefix_u = vec![0.0_f64; r];
+    let mut suffix_u = vec![0.0_f64; r];
+    let mut prefix_v = vec![0.0_f64; r];
+    let mut suffix_v = vec![0.0_f64; r];
+    let mut prefix_abs_v = vec![0.0_f64; r];
+    let mut suffix_abs_v = vec![0.0_f64; r];
+    for i in 1..r {
+        prefix_u[i] = prefix_u[i - 1] + u_s[i - 1];
+        prefix_v[i] = prefix_v[i - 1] + v_s[i - 1];
+        prefix_abs_v[i] = prefix_abs_v[i - 1] + v_s[i - 1].abs();
+    }
+    for i in (0..r - 1).rev() {
+        suffix_u[i] = suffix_u[i + 1] + u_s[i + 1];
+        suffix_v[i] = suffix_v[i + 1] + v_s[i + 1];
+        suffix_abs_v[i] = suffix_abs_v[i + 1] + v_s[i + 1].abs();
+    }
+    let sum_u = prefix_u[r - 1] + u_s[r - 1];
+    let sum_v = prefix_v[r - 1] + v_s[r - 1];
+    if sum_abs_v == 0.0 {
+        return (f64::NAN, f64::NAN);
+    }
+    if !sum_u.is_finite() || !sum_v.is_finite() || sum_v.abs() <= 1e-12 * sum_abs_v {
+        return exact_jackknife_ratio_mean_se(numerators, denominators, scale);
+    }
+    let ratio = scale * (sum_u / sum_v);
+    if !ratio.is_finite() {
+        return exact_jackknife_ratio_mean_se(numerators, denominators, scale);
+    }
+    if r < 2 {
+        return (ratio, f64::NAN);
+    }
+
+    let mut loo = Vec::with_capacity(r);
+    for i in 0..r {
+        let den_minus = prefix_v[i] + suffix_v[i];
+        let retained_abs_v = prefix_abs_v[i] + suffix_abs_v[i];
+        if retained_abs_v == 0.0 {
+            return (ratio, f64::NAN);
+        }
+        if !den_minus.is_finite() || den_minus.abs() <= 1e-12 * retained_abs_v {
+            return exact_jackknife_ratio_mean_se(numerators, denominators, scale);
+        }
+        let num_minus = prefix_u[i] + suffix_u[i];
+        let val = scale * (num_minus / den_minus);
+        if !val.is_finite() {
+            return exact_jackknife_ratio_mean_se(numerators, denominators, scale);
+        }
+        loo.push(val);
     }
     let mean_loo = loo.iter().sum::<f64>() / r as f64;
     let factor = (r - 1) as f64 / r as f64;
@@ -786,7 +1231,7 @@ pub fn run_composition<E: Energetics + Clone + Sync>(
     run_transport(model, cr_count, seed_base, runs, &config, anneal_sweeps)
 }
 
-/// Ensemble means and standard errors `(mean, se)` of diffusivities, tracer ratio, correlation factor `f`, and window drift.
+/// Ensemble `(mean, se)` diffusivity and ratio summaries, plus scalar `mean_jumps` and `window_drift_ratio`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Summary {
     pub vacancy: (f64, f64),

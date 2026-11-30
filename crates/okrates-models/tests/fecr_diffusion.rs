@@ -489,6 +489,42 @@ fn slope_estimators_recover_representable_ratios_across_extreme_regimes() {
             .abs()
             <= 1e-12
     );
+
+    // Wide-gap time residuals (> 108 bits) must not be dropped during OLS covariance formation.
+    let big_t = 2.0_f64.powi(120);
+    let big_v = 2.0_f64.powi(250);
+    let residual_slope_1 = ols_slope(&[0.0, big_t, 3.0 * big_t, 1.0], &[0.0, big_v, 0.0, 0.0]);
+    let expected_1 = -1024.0 / 24.0;
+    assert!(
+        ((residual_slope_1 - expected_1) / expected_1).abs() <= 1e-12,
+        "residual_slope_1={residual_slope_1}"
+    );
+    let residual_slope_2 = ols_slope(&[big_t, -big_t, 1.0, 0.0], &[big_v, big_v, 0.0, 0.0]);
+    assert!(
+        ((residual_slope_2 - (-256.0)) / (-256.0)).abs() <= 1e-12,
+        "residual_slope_2={residual_slope_2}"
+    );
+
+    // Subnormal slopes must round once with exact remainder (avoiding double-rounding to 0.0).
+    let sub_above = origin_slope(
+        &[2.0_f64.powi(600), 2.0_f64.powi(600)],
+        &[2.0_f64.powi(-474), 2.0_f64.powi(-527)],
+    );
+    assert_eq!(sub_above.to_bits(), 1, "sub_above={sub_above:e}");
+    let sub_mid = origin_slope(
+        &[2.0_f64.powi(600), 2.0_f64.powi(600)],
+        &[2.0_f64.powi(-474), 0.0],
+    );
+    assert_eq!(sub_mid, 0.0, "sub_mid={sub_mid:e}");
+    let sub_fast_guard = origin_slope(
+        &[2.0_f64.powi(500), 2.0_f64.powi(500)],
+        &[2.0_f64.powi(-574), 2.0_f64.powi(-627)],
+    );
+    assert_eq!(
+        sub_fast_guard.to_bits(),
+        1,
+        "sub_fast_guard={sub_fast_guard:e}"
+    );
 }
 
 #[test]
@@ -510,23 +546,25 @@ fn summarize_reports_nan_for_pure_cr_d_fe_and_paired_jackknife_tracer_ratio() {
     assert!(pure_cr_sum.tracer[1].0.is_finite() && pure_cr_sum.tracer[1].1.is_finite());
     assert!(pure_cr_sum.tracer_ratio.0.is_nan() && pure_cr_sum.tracer_ratio.1.is_nan());
 
-    // Positively correlated replica estimates have strictly smaller paired jackknife SE than independent quadrature.
+    let make_run = |d_fe: f64, d_cr: f64| ReplicaRun {
+        estimate: ReplicaEstimate {
+            tracer: [d_fe, d_cr],
+            tracer_all: 0.5 * (d_fe + d_cr),
+            collective: [d_fe, 0.0, d_cr],
+            s: d_fe + d_cr,
+            vacancy: d_fe,
+        },
+        early_tracer_all: None,
+        late_tracer_all: None,
+        fired: 10,
+        anneal_energy: Vec::new(),
+        final_sro_alpha1: None,
+    };
+
+    // Proportional pairs yield exact ratio 2.0 and zero delete-1 jackknife SE.
     let correlated: Vec<ReplicaRun> = [1.0, 2.0, 3.0, 4.0]
         .into_iter()
-        .map(|s| ReplicaRun {
-            estimate: ReplicaEstimate {
-                tracer: [s, 2.0 * s],
-                tracer_all: 1.5 * s,
-                collective: [s, 0.0, 2.0 * s],
-                s: 3.0 * s,
-                vacancy: s,
-            },
-            early_tracer_all: None,
-            late_tracer_all: None,
-            fired: 10,
-            anneal_energy: Vec::new(),
-            final_sro_alpha1: None,
-        })
+        .map(|s| make_run(s, 2.0 * s))
         .collect();
     let corr_sum = summarize(&correlated, 1, 2);
     assert!((corr_sum.tracer_ratio.0 - 2.0).abs() <= 1e-15);
@@ -534,5 +572,60 @@ fn summarize_reports_nan_for_pure_cr_d_fe_and_paired_jackknife_tracer_ratio() {
         corr_sum.tracer_ratio.1 <= 1e-15,
         "got {}",
         corr_sum.tracer_ratio.1
+    );
+
+    // Non-proportional mixed pairs yield an exact nonzero delete-1 jackknife SE.
+    let mixed_pairs = [(1.0_f64, 2.0_f64), (2.0, 3.0), (1.5, 4.5), (2.5, 5.5)];
+    let mixed: Vec<ReplicaRun> = mixed_pairs
+        .into_iter()
+        .map(|(fe, cr)| make_run(fe, cr))
+        .collect();
+    let mixed_sum = summarize(&mixed, 1, 2);
+    let expected_ratio = 15.0_f64 / 7.0;
+    let loo = [13.0_f64 / 6.0, 12.0 / 5.0, 10.5 / 5.5, 9.5 / 4.5];
+    let mean_loo = loo.iter().sum::<f64>() / 4.0;
+    let expected_se = (0.75 * loo.iter().map(|&x| (x - mean_loo).powi(2)).sum::<f64>()).sqrt();
+    assert!(expected_se > 0.1);
+    assert!((mixed_sum.tracer_ratio.0 - expected_ratio).abs() <= 1e-14);
+    assert!(
+        (mixed_sum.tracer_ratio.1 - expected_se).abs() <= 1e-14,
+        "got {} expected {expected_se}",
+        mixed_sum.tracer_ratio.1
+    );
+
+    // Extreme scale overflow (`8 * 2^1021 > f64::MAX`) and dominant-replica cancellation
+    // (`[1.0, 2^-54]`) must preserve finite paired jackknife ratios and zero SE.
+    let huge = [2.0_f64.powi(1021); 8];
+    let (r_huge, se_huge) = jackknife_ratio_mean_se(&huge, &huge, 1.0);
+    assert!(
+        (r_huge - 1.0).abs() <= 1e-15 && se_huge == 0.0,
+        "({r_huge}, {se_huge})"
+    );
+
+    let (r_dom, se_dom) =
+        jackknife_ratio_mean_se(&[2.0, 2.0_f64.powi(-53)], &[1.0, 2.0_f64.powi(-54)], 1.0);
+    assert!(
+        (r_dom - 2.0).abs() <= 1e-15 && se_dom == 0.0,
+        "({r_dom}, {se_dom})"
+    );
+
+    let (r_cancel_zero_loo, se_cancel_zero_loo) = jackknife_ratio_mean_se(
+        &[1.0, 2.0_f64.powi(-54), -1.0],
+        &[1.0, 2.0_f64.powi(-54), -1.0],
+        1.0,
+    );
+    assert!(
+        (r_cancel_zero_loo - 1.0).abs() <= 1e-15 && se_cancel_zero_loo.is_nan(),
+        "({r_cancel_zero_loo}, {se_cancel_zero_loo})"
+    );
+
+    let (r_cancel, se_cancel) = jackknife_ratio_mean_se(
+        &[1.0, 2.0_f64.powi(-54), -1.0, 2.0_f64.powi(-54)],
+        &[1.0, 2.0_f64.powi(-54), -1.0, 2.0_f64.powi(-54)],
+        1.0,
+    );
+    assert!(
+        (r_cancel - 1.0).abs() <= 1e-15 && se_cancel == 0.0,
+        "({r_cancel}, {se_cancel})"
     );
 }
