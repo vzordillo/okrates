@@ -18,7 +18,7 @@ rand_chacha = "0.10.0"
 rayon = "1.12.0"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0", features = ["float_roundtrip"] }
-sha2 = "0.10"
+sha2 = "0.11"
 
 [profile.dev.package.okrates-models]
 opt-level = 1
