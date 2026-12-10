@@ -418,6 +418,7 @@ fn main() {
     println!("phi_rel_s_cr_tot={}", fmt_opt(fit_s.map(|f| f.phi_rel)));
     println!("s_cr_tot_inf_nm={}", fmt_opt(fit_s.map(|f| f.y_inf)));
     println!("mean_steps={:.6}", summary.mean_steps);
+    println!("mean_steps_in_window={:.6}", summary.mean_steps_in_window);
     println!("mean_created={:.6}", summary.mean_created);
     println!("mean_recombined={:.6}", summary.mean_recombined);
     println!("mean_absorbed_v={:.6}", summary.mean_absorbed_v);

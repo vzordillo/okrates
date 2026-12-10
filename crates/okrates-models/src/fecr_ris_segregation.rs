@@ -1,8 +1,10 @@
 //! Grain-boundary radiation-induced segregation (RIS) observables and ensemble driver for
 //! [`FeCrRis`].
 //!
-//! Measures planar Cr enrichment/depletion (`C_Cr^GB`, `C_Cr^bulk`), Gibbsian Cr excess
-//! `S_Cr^tot = sum_x (C_Cr(x)/C_Fe(x) - bulk_ratio) dx` in nm following Senninger, Soisson,
+//! Measures planar Cr enrichment/depletion (`C_Cr^GB`, `C_Cr^bulk`), Senninger's `Cr/Fe`
+//! concentration-ratio excess `S_Cr^tot = sum_x (C_Cr(x)/C_Fe(x) - bulk_ratio) dx` and linear
+//! atomic-fraction excess `S_Cr^lin = sum_x (C_Cr(x) - C_Cr^bulk) dx` (with `C_Cr = Cr / (Fe + Cr)`)
+//! in nm following Senninger, Soisson,
 //! Martínez, Nastar, Fu, and Bréchet, *Acta Mater.* **103**, 1–11 (2016),
 //! doi:10.1016/j.actamat.2015.09.058 (Section 4.3, Figs. 5–8) and Wagner, Rehn, Wiedersich,
 //! and Naundorf, *Phys. Rev. B* **28**, 6780 (1983), continuous-time per-plane point-defect
@@ -280,11 +282,15 @@ pub struct SegregationMetrics {
     pub s_cr_linear_nm: f64,
 }
 
-/// Computes `C_Cr^GB`, `C_Cr^bulk`, and Gibbsian excess `S_Cr^tot` (nm) from planar counts.
+/// Computes `C_Cr^GB`, `C_Cr^bulk`, `S_Cr^tot` (nm), and `S_Cr^lin` (nm) from planar counts.
 ///
-/// The baseline ratio in `S_Cr^tot` averages `Cr(x) / Fe(x)` across bulk planes whose
-/// periodic distance from `sink_plane` is at least `bulk_min_distance_planes`, matching
-/// the exact planewise integral definition of Senninger et al. (2016) Section 4.3 (p. 7).
+/// `S_Cr^tot` integrates `Cr(x) / Fe(x) - bulk_ratio` across planes whose periodic distance from
+/// `sink_plane` is compared against the bulk window `>= bulk_min_distance_planes` (Senninger et al.,
+/// 2016, Section 4.3, p. 7), while `S_Cr^lin` integrates the planar atomic-fraction excess
+/// `C_Cr(x) - C_Cr^bulk` with `C_Cr(x) = Cr(x) / (Fe(x) + Cr(x))`; `rho_Fe,bulk * S_Cr^tot`
+/// approximates Fe-referenced Gibbsian areal excess under uniform planar Fe density, whereas
+/// `rho_site * S_Cr^lin` gives areal excess under uniform planar atom density (dilute-defect limit,
+/// since vacancies and dumbbells alter `Fe + Cr` per plane).
 pub fn compute_segregation_metrics(
     counts: &PlaneCounts,
     sink_plane: usize,
@@ -721,15 +727,16 @@ pub struct SegregationSample {
 
 /// Full output of one RIS grain-boundary segregation replica.
 ///
-/// `samples` and `profile` record the exact right-continuous CTMC trajectory over
-/// `[0, dpa_end]` and defect dwell on `[steady_start_dpa, dpa_end]`. `steps`, `final_time_s`,
-/// and `final_dose` report the last committed engine state (`final_dose` may exceed `dpa_end`
-/// when a committed step crosses the final target, or remain `<= dpa_end` if the target lands on
-/// a committed step or a strictly post-window step fails and rolls back).
+/// `samples`, `profile`, `steps_in_window`, and the defect/floor counters (`created` through
+/// `floored_vacancy_jumps`) record the exact right-continuous CTMC state over `[0, dpa_end]` and
+/// defect dwell on `[steady_start_dpa, dpa_end]`. `steps`, `final_time_s`, and `final_dose` report
+/// the last committed engine state (`final_dose` may exceed `dpa_end` on the step crossing the final
+/// target, or remain `<= dpa_end` if the target lands on a step or a strictly post-window step rolls back).
 #[derive(Clone, Debug, PartialEq)]
 pub struct RisSegregationReplica {
     pub replica_id: u64,
     pub steps: u64,
+    pub steps_in_window: u64,
     pub final_dose: f64,
     pub final_time_s: f64,
     pub created: u64,
@@ -880,6 +887,35 @@ fn validate_run_inputs(
     Ok((sink_plane, t_steady_start, t_samples))
 }
 
+#[derive(Clone, Copy)]
+struct WindowCounters {
+    steps_in_window: u64,
+    created: u64,
+    recombined: u64,
+    absorbed_v: u64,
+    absorbed_i: u64,
+    borrowed_fe: u64,
+    creation_attempts: u64,
+    floored_dumbbell_jumps: u64,
+    floored_vacancy_jumps: u64,
+}
+
+impl WindowCounters {
+    fn from_state(steps_in_window: u64, s: &FeCrRisState) -> Self {
+        Self {
+            steps_in_window,
+            created: s.created(),
+            recombined: s.recombined(),
+            absorbed_v: s.absorbed_v(),
+            absorbed_i: s.absorbed_i(),
+            borrowed_fe: s.borrowed_fe(),
+            creation_attempts: s.creation_attempts(),
+            floored_dumbbell_jumps: s.floored_dumbbell_jumps(),
+            floored_vacancy_jumps: s.floored_vacancy_jumps(),
+        }
+    }
+}
+
 fn run_single_replica(
     model: &FeCrRis,
     config: &RisSegregationConfig,
@@ -912,6 +948,7 @@ fn run_single_replica(
         .map_err(|_| RisSegregationError::Allocation(config.sample_doses.len()))?;
     let mut active_buf: Vec<(usize, bool)> = Vec::new();
     let mut last_counts: Option<PlaneCounts> = None;
+    let mut end_counters: Option<WindowCounters> = None;
 
     while samples.len() < t_samples.len() {
         if sim.clock().cmp_f64(t_samples[samples.len()]).is_eq() {
@@ -935,6 +972,7 @@ fn run_single_replica(
             }
             last_counts = Some(counts);
             if samples.len() >= t_samples.len() {
+                end_counters = Some(WindowCounters::from_state(sim.steps(), sim.state()));
                 break;
             }
         }
@@ -949,10 +987,12 @@ fn run_single_replica(
         }
 
         let clock_before = sim.clock();
+        let steps_before = sim.steps();
         let next_idx = samples.len();
         let next_target = t_samples[next_idx];
         let mut observed_next_clock: Option<Clock> = None;
         let mut crossed_counts: Result<Option<PlaneCounts>, RisSegregationError> = Ok(None);
+        let mut crossed_end_counters: Option<WindowCounters> = None;
         active_buf.clear();
 
         let step = sim.step_observing(|m, state_before, next_clock| {
@@ -962,6 +1002,9 @@ fn run_single_replica(
             }
             if next_clock.cmp_f64(next_target).is_gt() {
                 crossed_counts = PlaneCounts::from_state(m, state_before).map(Some);
+            }
+            if next_clock.cmp_f64(t_end).is_gt() {
+                crossed_end_counters = Some(WindowCounters::from_state(steps_before, state_before));
             }
         });
 
@@ -1000,6 +1043,9 @@ fn run_single_replica(
             }
         };
 
+        if end_counters.is_none() {
+            end_counters = crossed_end_counters;
+        }
         tally.update_active(&active_buf, dt_steady);
         if let Some(counts) = crossed {
             let metrics = compute_segregation_metrics(
@@ -1033,21 +1079,22 @@ fn run_single_replica(
         config.bulk_min_distance_planes,
         config.lattice_a_m,
     )?;
-    let s = sim.state();
+    let wc = end_counters.unwrap_or_else(|| WindowCounters::from_state(sim.steps(), sim.state()));
     let final_time_s = sim.time();
     Ok(RisSegregationReplica {
         replica_id: ctx.id,
         steps: sim.steps(),
+        steps_in_window: wc.steps_in_window,
         final_dose: k0 * final_time_s,
         final_time_s,
-        created: s.created(),
-        recombined: s.recombined(),
-        absorbed_v: s.absorbed_v(),
-        absorbed_i: s.absorbed_i(),
-        borrowed_fe: s.borrowed_fe(),
-        creation_attempts: s.creation_attempts(),
-        floored_dumbbell_jumps: s.floored_dumbbell_jumps(),
-        floored_vacancy_jumps: s.floored_vacancy_jumps(),
+        created: wc.created,
+        recombined: wc.recombined,
+        absorbed_v: wc.absorbed_v,
+        absorbed_i: wc.absorbed_i,
+        borrowed_fe: wc.borrowed_fe,
+        creation_attempts: wc.creation_attempts,
+        floored_dumbbell_jumps: wc.floored_dumbbell_jumps,
+        floored_vacancy_jumps: wc.floored_vacancy_jumps,
         samples,
         profile,
     })
@@ -1076,16 +1123,7 @@ pub fn run_ris_segregation(
     .collect()
 }
 
-#[inline]
-fn mean_and_se_or_zero(values: &[f64]) -> (f64, f64) {
-    if values.len() <= 1 {
-        (values.first().copied().unwrap_or(0.0), 0.0)
-    } else {
-        mean_se(values)
-    }
-}
-
-/// Ensemble mean and standard error summary across RIS replicas.
+/// Ensemble mean and standard error summary across RIS replicas (`se` is `NaN` when `runs == 1`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct RisSegregationSummary {
     pub runs: usize,
@@ -1104,6 +1142,7 @@ pub struct RisSegregationSummary {
     pub v_bulk_mean: (f64, f64),
     pub i_bulk_mean: (f64, f64),
     pub mean_steps: f64,
+    pub mean_steps_in_window: f64,
     pub mean_created: f64,
     pub mean_recombined: f64,
     pub mean_absorbed_v: f64,
@@ -1176,19 +1215,19 @@ pub fn summarize_ris_segregation(
     for k in 0..n_samples {
         scratch.clear();
         scratch.extend(replicas.iter().map(|r| r.samples[k].metrics.c_cr_gb));
-        c_cr_gb.push(mean_and_se_or_zero(&scratch));
+        c_cr_gb.push(mean_se(&scratch));
 
         scratch.clear();
         scratch.extend(replicas.iter().map(|r| r.samples[k].metrics.c_cr_bulk));
-        c_cr_bulk.push(mean_and_se_or_zero(&scratch));
+        c_cr_bulk.push(mean_se(&scratch));
 
         scratch.clear();
         scratch.extend(replicas.iter().map(|r| r.samples[k].metrics.s_cr_tot_nm));
-        s_cr_tot_nm.push(mean_and_se_or_zero(&scratch));
+        s_cr_tot_nm.push(mean_se(&scratch));
 
         scratch.clear();
         scratch.extend(replicas.iter().map(|r| r.samples[k].metrics.s_cr_linear_nm));
-        s_cr_linear_nm.push(mean_and_se_or_zero(&scratch));
+        s_cr_linear_nm.push(mean_se(&scratch));
     }
 
     let mut profile_c_cr = Vec::with_capacity(nx);
@@ -1197,32 +1236,32 @@ pub fn summarize_ris_segregation(
     for p in 0..nx {
         scratch.clear();
         scratch.extend(replicas.iter().map(|r| r.profile.c_cr[p]));
-        profile_c_cr.push(mean_and_se_or_zero(&scratch));
+        profile_c_cr.push(mean_se(&scratch));
 
         scratch.clear();
         scratch.extend(replicas.iter().map(|r| r.profile.c_v_mean[p]));
-        profile_c_v.push(mean_and_se_or_zero(&scratch));
+        profile_c_v.push(mean_se(&scratch));
 
         scratch.clear();
         scratch.extend(replicas.iter().map(|r| r.profile.c_i_mean[p]));
-        profile_c_i.push(mean_and_se_or_zero(&scratch));
+        profile_c_i.push(mean_se(&scratch));
     }
 
     scratch.clear();
     scratch.extend(replicas.iter().map(|r| r.profile.v_mean_total));
-    let v_mean_total = mean_and_se_or_zero(&scratch);
+    let v_mean_total = mean_se(&scratch);
 
     scratch.clear();
     scratch.extend(replicas.iter().map(|r| r.profile.i_mean_total));
-    let i_mean_total = mean_and_se_or_zero(&scratch);
+    let i_mean_total = mean_se(&scratch);
 
     scratch.clear();
     scratch.extend(replicas.iter().map(|r| r.profile.v_bulk_mean));
-    let v_bulk_mean = mean_and_se_or_zero(&scratch);
+    let v_bulk_mean = mean_se(&scratch);
 
     scratch.clear();
     scratch.extend(replicas.iter().map(|r| r.profile.i_bulk_mean));
-    let i_bulk_mean = mean_and_se_or_zero(&scratch);
+    let i_bulk_mean = mean_se(&scratch);
 
     let inv_r = 1.0 / replicas.len() as f64;
     let mean_of = |f: fn(&RisSegregationReplica) -> f64| -> f64 {
@@ -1246,6 +1285,7 @@ pub fn summarize_ris_segregation(
         v_bulk_mean,
         i_bulk_mean,
         mean_steps: mean_of(|r| r.steps as f64),
+        mean_steps_in_window: mean_of(|r| r.steps_in_window as f64),
         mean_created: mean_of(|r| r.created as f64),
         mean_recombined: mean_of(|r| r.recombined as f64),
         mean_absorbed_v: mean_of(|r| r.absorbed_v as f64),

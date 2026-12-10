@@ -26,8 +26,13 @@ pub fn jump_rate(
         return Err(RateParameterError::Temperature(temperature_k));
     }
 
-    let rate =
-        attempt_frequency * (-migration_energy_ev / (BOLTZMANN_EV_PER_K * temperature_k)).exp();
+    let exponent = -migration_energy_ev / (BOLTZMANN_EV_PER_K * temperature_k);
+    let boltzmann = exponent.exp();
+    let rate = if boltzmann >= f64::MIN_POSITIVE {
+        attempt_frequency * boltzmann
+    } else {
+        (attempt_frequency.ln() + exponent).exp()
+    };
     if !rate.is_finite() {
         return Err(RateParameterError::Overflow);
     }
@@ -120,7 +125,12 @@ impl VacancyState {
             .iter()
             .map(|&component| (component as f64) * (component as f64))
             .sum::<f64>();
-        sq_sum * lattice_parameter * lattice_parameter / 4.0
+        let half_a = 0.5 * lattice_parameter;
+        if half_a.abs() >= f64::MIN_POSITIVE {
+            (sq_sum * half_a) * half_a
+        } else {
+            ((sq_sum * lattice_parameter) * lattice_parameter) * 0.25
+        }
     }
 }
 
@@ -409,6 +419,10 @@ mod tests {
             Err(RateParameterError::Underflow)
         );
         assert_eq!(jump_rate(f64::MAX, 0.0, 1.0), Ok(f64::MAX));
+        let deep = jump_rate(1.0e13, 0.65, 10.0).unwrap();
+        assert!(deep > 0.0 && ((deep - 2.596_677e-315) / 2.596_677e-315).abs() < 1e-5);
+        let rescaled_normal = jump_rate(1.0e30, 0.63, 10.0).unwrap();
+        assert!(rescaled_normal >= f64::MIN_POSITIVE && rescaled_normal.is_finite());
     }
 
     #[test]
@@ -470,6 +484,13 @@ mod tests {
     #[test]
     fn displacement_overflow_is_atomic_and_large_squared_displacement_stays_finite() {
         let model = VacancyDiffusion::new(BccLattice::new([2, 2, 2]).unwrap(), 1.0);
+        let mut one_jump = model.initial_state(0).unwrap();
+        model
+            .apply(&mut one_jump, &VacancyJump { direction: 7 })
+            .unwrap();
+        let big_a_msd = one_jump.squared_displacement(1.0e154);
+        assert!(big_a_msd.is_finite() && ((big_a_msd - 7.5e307) / 7.5e307).abs() < 1e-14);
+
         let near_max = i64::MAX - 3;
         let mut raw = Vec::new();
         model.encode_state(&model.initial_state(0).unwrap(), &mut raw);
