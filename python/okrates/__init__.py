@@ -30,7 +30,7 @@ Fe-Cr vacancy diffusion ensemble (Martinez et al. 2012 energetics)::
         runs=8,
         seed=42,
     )
-    ratio = result.D_Cr / result.D_Fe
+    ratio = result.D_Cr_over_D_Fe
 
 Note
 ----
@@ -95,7 +95,7 @@ class Martinez2012Config:
 
 @dataclass(frozen=True, slots=True)
 class BarrierTableConfig:
-    """Tabulated Fe–Cr NEB barrier set validated for forward/reverse detailed balance (CI-NEB: Henkelman et al., J. Chem. Phys. 113, 9901 (2000), doi:10.1063/1.1329672)."""
+    """Tabulated Fe–Cr NEB barrier set validated for pairwise forward/reverse reciprocity (CI-NEB: Henkelman et al., J. Chem. Phys. 113, 9901 (2000), doi:10.1063/1.1329672)."""
 
     barrier_set_json: str
 
@@ -153,10 +153,41 @@ def _opt_str(obj: dict[str, Any], key: str, ctx: str) -> str | None:
     return val
 
 
+_HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
+_U64_LIMIT = 1 << 64
+
+
 def _req_nonneg_int(obj: dict[str, Any], key: str, ctx: str) -> int:
     val = obj.get(key)
     if isinstance(val, bool) or not isinstance(val, int) or val < 0:
         raise ValueError(f"{ctx}.{key} must be a non-negative integer")
+    return val
+
+
+def _req_nonempty_str(obj: dict[str, Any], key: str, ctx: str) -> str:
+    val = _req_str(obj, key, ctx)
+    if not val.strip():
+        raise ValueError(f"{ctx}.{key} must be non-empty")
+    return val
+
+
+def _opt_nonempty_str(obj: dict[str, Any], key: str, ctx: str) -> str | None:
+    val = _opt_str(obj, key, ctx)
+    if val is not None and not val.strip():
+        raise ValueError(f"{ctx}.{key} must be non-empty when present")
+    return val
+
+
+def _check_sha256(val: str, label: str) -> str:
+    if len(val) != 64 or any(ch not in _HEX_DIGITS for ch in val):
+        raise ValueError(f"{label} must be a 64-character hexadecimal SHA-256 digest")
+    return val
+
+
+def _req_u64(obj: dict[str, Any], key: str, ctx: str) -> int:
+    val = _req_nonneg_int(obj, key, ctx)
+    if val >= _U64_LIMIT:
+        raise ValueError(f"{ctx}.{key} must be < 2**64")
     return val
 
 
@@ -242,13 +273,10 @@ class RunManifest:
             raise ValueError(f"unsupported manifest schema version {version}, expected 1")
 
         rng_obj = _req_obj(data, "rng", "manifest")
-        base_seed = _req_nonneg_int(rng_obj, "base_seed", "rng")
-        if base_seed >= 1 << 64:
-            raise ValueError("rng.base_seed must be < 2**64")
         rng = RngPolicy(
-            algorithm=_req_str(rng_obj, "algorithm", "rng"),
-            base_seed=base_seed,
-            stream_policy=_req_str(rng_obj, "stream_policy", "rng"),
+            algorithm=_req_nonempty_str(rng_obj, "algorithm", "rng"),
+            base_seed=_req_u64(rng_obj, "base_seed", "rng"),
+            stream_policy=_req_nonempty_str(rng_obj, "stream_policy", "rng"),
         )
 
         cond_obj = _req_obj(data, "conditions", "manifest")
@@ -256,26 +284,39 @@ class RunManifest:
         if (
             not isinstance(raw_cells, list)
             or len(raw_cells) != 3
-            or any(isinstance(c, bool) or not isinstance(c, int) or c < 0 for c in raw_cells)
+            or any(
+                isinstance(c, bool) or not isinstance(c, int) or c <= 0 or c >= _U64_LIMIT
+                for c in raw_cells
+            )
         ):
-            raise ValueError("conditions.cells must be a 3-element non-negative integer list")
+            raise ValueError("conditions.cells must be a 3-element positive integer list")
+        lattice_parameter = _req_float(cond_obj, "lattice_parameter", "conditions")
+        if lattice_parameter <= 0.0:
+            raise ValueError("conditions.lattice_parameter must be positive")
+        temperature_k = _req_float(cond_obj, "temperature_k", "conditions")
+        if temperature_k <= 0.0:
+            raise ValueError("conditions.temperature_k must be positive")
         raw_comp = _req_obj(cond_obj, "composition", "conditions")
+        if not raw_comp:
+            raise ValueError("conditions.composition must contain at least one species")
         comp: dict[str, int] = {}
         for sp, count in raw_comp.items():
             if (
                 not isinstance(sp, str)
+                or not sp.strip()
                 or isinstance(count, bool)
                 or not isinstance(count, int)
                 or count < 0
+                or count >= _U64_LIMIT
             ):
                 raise ValueError(
-                    "conditions.composition must map species names to non-negative integers"
+                    "conditions.composition must map non-empty species names to non-negative integers"
                 )
             comp[sp] = count
         conditions = ManifestConditions(
             cells=(raw_cells[0], raw_cells[1], raw_cells[2]),
-            lattice_parameter=_req_float(cond_obj, "lattice_parameter", "conditions"),
-            temperature_k=_req_float(cond_obj, "temperature_k", "conditions"),
+            lattice_parameter=lattice_parameter,
+            temperature_k=temperature_k,
             composition=MappingProxyType(comp),
         )
 
@@ -283,13 +324,34 @@ class RunManifest:
         if est_raw is None:
             estimator = None
         elif isinstance(est_raw, dict):
+            fit_method = _req_str(est_raw, "fit_method", "estimator")
+            if fit_method == "windowed_ols":
+                min_samples = 2
+            elif fit_method == "origin_slope":
+                min_samples = 1
+            else:
+                raise ValueError(
+                    'estimator.fit_method must be "windowed_ols" or "origin_slope"'
+                )
+            t_equil = _req_float(est_raw, "t_equil", "estimator")
+            if t_equil < 0.0:
+                raise ValueError("estimator.t_equil must be non-negative")
+            t_end = _req_float(est_raw, "t_end", "estimator")
+            if t_end <= t_equil:
+                raise ValueError("estimator.t_end must be strictly greater than t_equil")
+            sample_count = _req_u64(est_raw, "sample_count", "estimator")
+            if sample_count < min_samples:
+                raise ValueError(f"estimator.sample_count must be at least {min_samples}")
+            replicas = _req_u64(est_raw, "replicas", "estimator")
+            if replicas < 1:
+                raise ValueError("estimator.replicas must be at least 1")
             estimator = EstimatorSpec(
-                fit_method=_req_str(est_raw, "fit_method", "estimator"),
-                t_equil=_req_float(est_raw, "t_equil", "estimator"),
-                t_end=_req_float(est_raw, "t_end", "estimator"),
-                sample_count=_req_nonneg_int(est_raw, "sample_count", "estimator"),
-                replicas=_req_nonneg_int(est_raw, "replicas", "estimator"),
-                anneal_sweeps=_req_nonneg_int(est_raw, "anneal_sweeps", "estimator"),
+                fit_method=fit_method,
+                t_equil=t_equil,
+                t_end=t_end,
+                sample_count=sample_count,
+                replicas=replicas,
+                anneal_sweeps=_req_u64(est_raw, "anneal_sweeps", "estimator"),
             )
         else:
             raise ValueError("manifest.estimator must be a JSON object or null")
@@ -298,22 +360,39 @@ class RunManifest:
         if raw_dirty is not None and not isinstance(raw_dirty, bool):
             raise ValueError("manifest.git_dirty must be a boolean or null")
 
+        params_sha = _check_sha256(
+            _req_str(data, "params_sha256", "manifest"),
+            "manifest.params_sha256",
+        )
+        raw_barrier_sha = _opt_str(data, "barrier_set_sha256", "manifest")
+        barrier_sha = (
+            _check_sha256(raw_barrier_sha, "manifest.barrier_set_sha256")
+            if raw_barrier_sha is not None
+            else None
+        )
+        raw_parent_sha = _opt_str(data, "parent_checkpoint_sha256", "manifest")
+        parent_sha = (
+            _check_sha256(raw_parent_sha, "manifest.parent_checkpoint_sha256")
+            if raw_parent_sha is not None
+            else None
+        )
+
         return cls(
             schema_version=version,
-            crate_version=_req_str(data, "crate_version", "manifest"),
-            git_sha=_req_str(data, "git_sha", "manifest"),
-            reproducibility_tier=_req_str(data, "reproducibility_tier", "manifest"),
-            model_id=_req_str(data, "model_id", "manifest"),
-            params_sha256=_req_str(data, "params_sha256", "manifest"),
-            barrier_set_sha256=_opt_str(data, "barrier_set_sha256", "manifest"),
-            parent_checkpoint_sha256=_opt_str(data, "parent_checkpoint_sha256", "manifest"),
-            catalog_backend=_req_str(data, "catalog_backend", "manifest"),
+            crate_version=_req_nonempty_str(data, "crate_version", "manifest"),
+            git_sha=_req_nonempty_str(data, "git_sha", "manifest"),
+            reproducibility_tier=_req_nonempty_str(data, "reproducibility_tier", "manifest"),
+            model_id=_req_nonempty_str(data, "model_id", "manifest"),
+            params_sha256=params_sha,
+            barrier_set_sha256=barrier_sha,
+            parent_checkpoint_sha256=parent_sha,
+            catalog_backend=_req_nonempty_str(data, "catalog_backend", "manifest"),
             rng=rng,
             conditions=conditions,
             estimator=estimator,
             raw_json=raw_json,
             git_dirty=raw_dirty,
-            build_target=_opt_str(data, "build_target", "manifest"),
+            build_target=_opt_nonempty_str(data, "build_target", "manifest"),
         )
 
     def to_json(self) -> str:
@@ -345,6 +424,8 @@ class DiffusionResult:
     D_all_se: float
     f: float
     f_se: float
+    D_Cr_over_D_Fe: float
+    D_Cr_over_D_Fe_se: float
     Lambda: npt.NDArray[np.float64]
     Lambda_se: npt.NDArray[np.float64]
     mean_jumps: float
@@ -465,6 +546,8 @@ def _decode_diffusion_result(
         D_all_se=scalars[7],
         f=scalars[8],
         f_se=scalars[9],
+        D_Cr_over_D_Fe=scalars[10],
+        D_Cr_over_D_Fe_se=scalars[11],
         Lambda=_symmetric_2x2(lam),
         Lambda_se=_symmetric_2x2(lam_se),
         mean_jumps=mean_jumps,

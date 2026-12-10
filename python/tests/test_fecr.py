@@ -335,6 +335,46 @@ def test_zero_cr_gives_nan_cr_diffusivity():
     assert math.isnan(result["D_Cr"])
 
 
+def test_pure_cr_gives_nan_fe_diffusivity_and_paired_tracer_ratio_is_exposed():
+    pure_cr = okrates.run_fecr_diffusion(
+        lattice=okrates.LatticeConfig(cells=(2, 2, 2), lattice_parameter_m=2.8665e-10),
+        energetics=okrates.PairEnergeticsConfig(attempt_frequency_hz=1e13),
+        cr_count=15,
+        temperature_k=800.0,
+        sampling=okrates.SamplingConfig(t_end=1e-8, sample_count=4),
+        runs=3,
+        seed=17,
+    )
+    assert math.isnan(pure_cr.D_Fe) and math.isnan(pure_cr.D_Fe_se)
+    assert math.isfinite(pure_cr.D_Cr) and math.isfinite(pure_cr.D_Cr_se)
+    assert math.isnan(pure_cr.D_Cr_over_D_Fe) and math.isnan(pure_cr.D_Cr_over_D_Fe_se)
+    pure_cr_kw = okrates.fecr_diffusion(**{**SMALL, "cells": (2, 2, 2), "cr_count": 15, "anneal_sweeps": 0})
+    assert math.isnan(pure_cr_kw["D_Fe"]) and math.isnan(pure_cr_kw["D_Fe_se"])
+
+    pure_fe = okrates.run_fecr_diffusion(
+        lattice=okrates.LatticeConfig(cells=(3, 3, 3), lattice_parameter_m=2.8665e-10),
+        energetics=okrates.PairEnergeticsConfig(attempt_frequency_hz=1e13),
+        cr_count=0,
+        temperature_k=800.0,
+        sampling=okrates.SamplingConfig(t_end=1e-8, sample_count=4),
+        runs=3,
+        seed=17,
+    )
+    assert math.isnan(pure_fe.D_Cr_over_D_Fe) and math.isnan(pure_fe.D_Cr_over_D_Fe_se)
+
+    alloy = okrates.run_fecr_diffusion(
+        lattice=okrates.LatticeConfig(cells=(3, 3, 3), lattice_parameter_m=2.8665e-10),
+        energetics=okrates.PairEnergeticsConfig(attempt_frequency_hz=1e13),
+        cr_count=8,
+        temperature_k=800.0,
+        sampling=okrates.SamplingConfig(t_end=1e-7, sample_count=6),
+        runs=6,
+        seed=17,
+    )
+    assert alloy.D_Cr_over_D_Fe == pytest.approx(alloy.D_Cr / alloy.D_Fe, rel=1e-12)
+    assert math.isfinite(alloy.D_Cr_over_D_Fe_se) and alloy.D_Cr_over_D_Fe_se >= 0.0
+
+
 @pytest.mark.parametrize(
     "kwargs",
     [
@@ -465,6 +505,70 @@ def test_run_manifest_immutability_and_schema_validation():
         json.dumps({**base_doc, "rng": {**base_doc["rng"], "base_seed": 2**64}}),
         json.dumps(
             {**base_doc, "conditions": {**base_doc["conditions"], "cells": [3, 3]}}
+        ),
+        json.dumps(
+            {**base_doc, "conditions": {**base_doc["conditions"], "cells": [0, 3, 3]}}
+        ),
+        json.dumps(
+            {
+                **base_doc,
+                "conditions": {**base_doc["conditions"], "lattice_parameter": 0.0},
+            }
+        ),
+        json.dumps(
+            {
+                **base_doc,
+                "conditions": {**base_doc["conditions"], "temperature_k": -1.0},
+            }
+        ),
+        json.dumps(
+            {**base_doc, "conditions": {**base_doc["conditions"], "composition": {}}}
+        ),
+        json.dumps(
+            {
+                **base_doc,
+                "conditions": {**base_doc["conditions"], "composition": {"  ": 1}},
+            }
+        ),
+        json.dumps({**base_doc, "params_sha256": "not-hex"}),
+        json.dumps({**base_doc, "barrier_set_sha256": "abcd"}),
+        json.dumps({**base_doc, "parent_checkpoint_sha256": "z" * 64}),
+        json.dumps({**base_doc, "model_id": "   "}),
+        json.dumps({**base_doc, "build_target": ""}),
+        json.dumps(
+            {**base_doc, "rng": {**base_doc["rng"], "algorithm": "   "}}
+        ),
+        json.dumps(
+            {
+                **base_doc,
+                "estimator": {**base_doc["estimator"], "fit_method": "bogus"},
+            }
+        ),
+        json.dumps(
+            {**base_doc, "estimator": {**base_doc["estimator"], "t_equil": -0.1}}
+        ),
+        json.dumps(
+            {
+                **base_doc,
+                "estimator": {
+                    **base_doc["estimator"],
+                    "t_equil": 1e-8,
+                    "t_end": 1e-8,
+                },
+            }
+        ),
+        json.dumps(
+            {
+                **base_doc,
+                "estimator": {
+                    **base_doc["estimator"],
+                    "fit_method": "windowed_ols",
+                    "sample_count": 1,
+                },
+            }
+        ),
+        json.dumps(
+            {**base_doc, "estimator": {**base_doc["estimator"], "replicas": 0}}
         ),
         json.dumps({**base_doc, "estimator": "bad"}),
         json.dumps({**base_doc, "git_dirty": "yes"}),
