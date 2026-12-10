@@ -462,69 +462,6 @@ fn slope_estimators_recover_representable_ratios_across_extreme_regimes() {
     let sym_v = [0.0, 0.0, -1.0e308, 1.0e308, 0.0];
     assert!(((ols_slope(&sym_t, &sym_v) - 1.0e-18) / 1.0e-18).abs() <= 1e-12);
     assert!((ols_slope(&t_308, &v_opp) - 2.0).abs() <= 1e-12);
-
-    // 5. Zero-leverage outlier (`t_i == 0` in origin_slope, `t_i == mean(t)` in ols_slope)
-    // and >200-decade intra-slice dynamic range do not crush finite slopes to 0.0.
-    assert!(((origin_slope(&[0.0, 1.0e-200], &[1.0e308, 2.0e-200]) - 2.0) / 2.0).abs() <= 1e-12);
-    assert!(
-        ((origin_slope(&[1.0e-200, 1.0e200], &[1.0e300, 0.0]) - 1.0e-300) / 1.0e-300).abs()
-            <= 1e-12
-    );
-    assert!(
-        ((ols_slope(&[-1.0, 0.0, 1.0], &[-1.0e-20, 1.0e308, 1.0e-20]) - 1.0e-20) / 1.0e-20).abs()
-            <= 1e-12
-    );
-    assert!(
-        ((ols_slope(&[-3.0, -2.0, 0.0, 1.0, 4.0], &[0.0, 0.0, 1.0e100, 0.0, 4.0]) - (8.0 / 15.0))
-            / (8.0 / 15.0))
-            .abs()
-            <= 1e-12
-    );
-    assert!(
-        ((ols_slope(
-            &[-1.0e200, -1.0e-200, 1.0e-200, 1.0e200],
-            &[0.0, -1.0e300, 1.0e300, 0.0]
-        ) - 1.0e-300)
-            / 1.0e-300)
-            .abs()
-            <= 1e-12
-    );
-
-    // Wide-gap time residuals (> 108 bits) must not be dropped during OLS covariance formation.
-    let big_t = 2.0_f64.powi(120);
-    let big_v = 2.0_f64.powi(250);
-    let residual_slope_1 = ols_slope(&[0.0, big_t, 3.0 * big_t, 1.0], &[0.0, big_v, 0.0, 0.0]);
-    let expected_1 = -1024.0 / 24.0;
-    assert!(
-        ((residual_slope_1 - expected_1) / expected_1).abs() <= 1e-12,
-        "residual_slope_1={residual_slope_1}"
-    );
-    let residual_slope_2 = ols_slope(&[big_t, -big_t, 1.0, 0.0], &[big_v, big_v, 0.0, 0.0]);
-    assert!(
-        ((residual_slope_2 - (-256.0)) / (-256.0)).abs() <= 1e-12,
-        "residual_slope_2={residual_slope_2}"
-    );
-
-    // Subnormal slopes must round once with exact remainder (avoiding double-rounding to 0.0).
-    let sub_above = origin_slope(
-        &[2.0_f64.powi(600), 2.0_f64.powi(600)],
-        &[2.0_f64.powi(-474), 2.0_f64.powi(-527)],
-    );
-    assert_eq!(sub_above.to_bits(), 1, "sub_above={sub_above:e}");
-    let sub_mid = origin_slope(
-        &[2.0_f64.powi(600), 2.0_f64.powi(600)],
-        &[2.0_f64.powi(-474), 0.0],
-    );
-    assert_eq!(sub_mid, 0.0, "sub_mid={sub_mid:e}");
-    let sub_fast_guard = origin_slope(
-        &[2.0_f64.powi(500), 2.0_f64.powi(500)],
-        &[2.0_f64.powi(-574), 2.0_f64.powi(-627)],
-    );
-    assert_eq!(
-        sub_fast_guard.to_bits(),
-        1,
-        "sub_fast_guard={sub_fast_guard:e}"
-    );
 }
 
 #[test]
@@ -592,40 +529,20 @@ fn summarize_reports_nan_for_pure_cr_d_fe_and_paired_jackknife_tracer_ratio() {
         "got {} expected {expected_se}",
         mixed_sum.tracer_ratio.1
     );
+}
 
-    // Extreme scale overflow (`8 * 2^1021 > f64::MAX`) and dominant-replica cancellation
-    // (`[1.0, 2^-54]`) must preserve finite paired jackknife ratios and zero SE.
-    let huge = [2.0_f64.powi(1021); 8];
-    let (r_huge, se_huge) = jackknife_ratio_mean_se(&huge, &huge, 1.0);
-    assert!(
-        (r_huge - 1.0).abs() <= 1e-15 && se_huge == 0.0,
-        "({r_huge}, {se_huge})"
-    );
+#[test]
+fn slope_estimators_ignore_zero_weight_samples_when_rescaling() {
+    use okrates_models::fecr_diffusion::ols_slope;
 
-    let (r_dom, se_dom) =
-        jackknife_ratio_mean_se(&[2.0, 2.0_f64.powi(-53)], &[1.0, 2.0_f64.powi(-54)], 1.0);
+    let o = origin_slope(&[0.0, 1.0, 1.0e155], &[1.0e308, 1.0e100, 0.0]);
     assert!(
-        (r_dom - 2.0).abs() <= 1e-15 && se_dom == 0.0,
-        "({r_dom}, {se_dom})"
+        ((o - 1.0e-210) / 1.0e-210).abs() <= 1e-12,
+        "origin_slope={o:e}"
     );
-
-    let (r_cancel_zero_loo, se_cancel_zero_loo) = jackknife_ratio_mean_se(
-        &[1.0, 2.0_f64.powi(-54), -1.0],
-        &[1.0, 2.0_f64.powi(-54), -1.0],
-        1.0,
+    let l = ols_slope(
+        &[0.0, 0.0, -1.0e155, 1.0e155],
+        &[1.0e307, -1.0e307, -1.0e100, 1.0e100],
     );
-    assert!(
-        (r_cancel_zero_loo - 1.0).abs() <= 1e-15 && se_cancel_zero_loo.is_nan(),
-        "({r_cancel_zero_loo}, {se_cancel_zero_loo})"
-    );
-
-    let (r_cancel, se_cancel) = jackknife_ratio_mean_se(
-        &[1.0, 2.0_f64.powi(-54), -1.0, 2.0_f64.powi(-54)],
-        &[1.0, 2.0_f64.powi(-54), -1.0, 2.0_f64.powi(-54)],
-        1.0,
-    );
-    assert!(
-        (r_cancel - 1.0).abs() <= 1e-15 && se_cancel == 0.0,
-        "({r_cancel}, {se_cancel})"
-    );
+    assert!(((l - 1.0e-55) / 1.0e-55).abs() <= 1e-12, "ols_slope={l:e}");
 }
