@@ -7,7 +7,8 @@ use okrates_models::bcc::BccLattice;
 use okrates_models::fecr::{Energetics, FeCrModel, PairEnergetics, Species};
 use okrates_models::fecr_anneal::KawasakiAnnealer;
 use okrates_models::fecr_diffusion::{
-    FitMethod, TransportConfig, TransportError, build_fecr_manifest, run_transport, summarize,
+    FitMethod, TransportConfig, TransportError, build_fecr_manifest, jackknife_ratio_mean_se,
+    run_transport, summarize,
 };
 use okrates_models::fecr_martinez::{BarrierFloorPolicy, Martinez2012, params};
 use okrates_models::tabulated::TabulatedEnergetics;
@@ -285,7 +286,8 @@ where
         Transport(TransportError),
     }
 
-    let (manifest_json, s, mean_final_sro, floor_count) = py
+    let n_atoms = n_sites - 1;
+    let (manifest_json, s, tracer_ratio, mean_final_sro, floor_count) = py
         .detach(move || {
             let manifest = build_fecr_manifest(
                 &model,
@@ -304,7 +306,14 @@ where
 
             let replicas = run_transport(&model, cr_count, seed, runs, &config, anneal_sweeps)
                 .map_err(TransportDetachErr::Transport)?;
-            let s = summarize(&replicas, cr_count, n_sites - 1);
+            let s = summarize(&replicas, cr_count, n_atoms);
+            let tracer_ratio = if cr_count == 0 || cr_count >= n_atoms {
+                (f64::NAN, f64::NAN)
+            } else {
+                let d_cr: Vec<f64> = replicas.iter().map(|r| r.estimate.tracer[1]).collect();
+                let d_fe: Vec<f64> = replicas.iter().map(|r| r.estimate.tracer[0]).collect();
+                jackknife_ratio_mean_se(&d_cr, &d_fe, 1.0)
+            };
             let mean_final_sro = if replicas.iter().all(|r| r.final_sro_alpha1.is_some()) {
                 Some(
                     replicas
@@ -316,17 +325,35 @@ where
             } else {
                 None
             };
-            Ok((manifest_json, s, mean_final_sro, floor_activations()))
+            Ok((
+                manifest_json,
+                s,
+                tracer_ratio,
+                mean_final_sro,
+                floor_activations(),
+            ))
         })
         .map_err(|err| match err {
             TransportDetachErr::Runtime(msg) => runtime_error(msg),
             TransportDetachErr::Transport(e) => transport_error_to_py(e),
         })?;
 
-    let scalars = [s.vacancy, s.tracer[0], s.tracer[1], s.tracer_all, s.f]
-        .iter()
-        .flat_map(|&(mean, se)| [mean, se])
-        .collect();
+    let d_fe = if cr_count >= n_atoms {
+        (f64::NAN, f64::NAN)
+    } else {
+        s.tracer[0]
+    };
+    let scalars = [
+        s.vacancy,
+        d_fe,
+        s.tracer[1],
+        s.tracer_all,
+        s.f,
+        tracer_ratio,
+    ]
+    .iter()
+    .flat_map(|&(mean, se)| [mean, se])
+    .collect();
     let lambda = s.collective.iter().map(|&(mean, _)| mean).collect();
     let lambda_se = s.collective.iter().map(|&(_, se)| se).collect();
 
