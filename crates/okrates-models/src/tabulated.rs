@@ -111,7 +111,9 @@ fn parse_env_key(env_key: &str) -> Result<EnvKey, String> {
 ///
 /// Defines local transition barriers, attempt frequencies, and [`Self::transition_delta_ev`] rather
 /// than a global Hamiltonian (`total_energy`, `exchange_delta`, and `swap_delta` return `NaN`, and
-/// [`Energetics::supports_equilibrium_swaps`] is `false`).
+/// [`Energetics::supports_equilibrium_swaps`] is `false`). Pairwise record reciprocity does not by
+/// itself imply Kolmogorov cycle consistency; use [`Self::is_globally_conservative`] or
+/// [`Self::cycle_log_rate_ratio`] to check equilibrium conservativeness.
 #[derive(Clone, Debug)]
 pub struct TabulatedEnergetics {
     barrier_set: BarrierSet,
@@ -270,6 +272,39 @@ impl TabulatedEnergetics {
         }
     }
 
+    fn resolve_env(&self, sp: Species, cs: u8, ca: u8, cv: u8) -> Option<ResolvedJump> {
+        if self.uses_saddle_shell {
+            if let Some(&idx) = self.index.get(&(sp, EnvKey::Full { cs, ca, cv })) {
+                return Some(self.record_forward(&self.barrier_set.records[idx]));
+            }
+            if ca != cv
+                && let Some(&idx) = self.index.get(&(sp, EnvKey::Full { cs, ca: cv, cv: ca }))
+            {
+                return Some(self.record_reverse(&self.barrier_set.records[idx]));
+            }
+        }
+
+        if let Some(&idx) = self.index.get(&(sp, EnvKey::Pair { ca, cv })) {
+            return Some(self.record_forward(&self.barrier_set.records[idx]));
+        }
+        if ca != cv
+            && let Some(&idx) = self.index.get(&(sp, EnvKey::Pair { ca: cv, cv: ca }))
+        {
+            return Some(self.record_reverse(&self.barrier_set.records[idx]));
+        }
+
+        if self.uses_saddle_shell
+            && let Some(&idx) = self.index.get(&(sp, EnvKey::Saddle { cs }))
+        {
+            return Some(self.record_forward(&self.barrier_set.records[idx]));
+        }
+
+        if let Some(&idx) = self.index.get(&(sp, EnvKey::Wildcard)) {
+            return Some(self.record_forward(&self.barrier_set.records[idx]));
+        }
+        None
+    }
+
     fn resolve(
         &self,
         lattice: &BccLattice,
@@ -321,36 +356,102 @@ impl TabulatedEnergetics {
             0
         };
 
-        if self.uses_saddle_shell {
-            if let Some(&idx) = self.index.get(&(sp, EnvKey::Full { cs, ca, cv })) {
-                return Some(self.record_forward(&self.barrier_set.records[idx]));
+        self.resolve_env(sp, cs, ca, cv)
+    }
+
+    /// Checks whether resolved energy steps satisfy the linear 1NN pair-bond relation
+    /// `delta_E(sp, cs, ca, cv) = c_sp * (cv - ca)` across all BCC `(cs, ca, cv)` shells within
+    /// `tolerance_ev` (sufficient for a path-independent configuration potential on periodic BCC
+    /// lattices, though nonlinear vacancy-coordination potentials can also be path-independent).
+    pub fn is_globally_conservative(&self, tolerance_ev: f64) -> bool {
+        if !tolerance_ev.is_finite() || tolerance_ev < 0.0 {
+            return false;
+        }
+        for sp in [Species::Fe, Species::Cr] {
+            let Some((f01, r01)) = self
+                .resolve_env(sp, 0, 0, 1)
+                .zip(self.resolve_env(sp, 0, 1, 0))
+            else {
+                return false;
+            };
+            let c_sp = f01.barrier_ev - r01.barrier_ev;
+            for cs in 0..=6 {
+                for ca in 0..=7 {
+                    for cv in 0..=7 {
+                        let Some((fwd, rev)) = self
+                            .resolve_env(sp, cs, ca, cv)
+                            .zip(self.resolve_env(sp, cs, cv, ca))
+                        else {
+                            return false;
+                        };
+                        if (fwd.attempt_hz - rev.attempt_hz).abs()
+                            > 1e-12 * fwd.attempt_hz.min(rev.attempt_hz)
+                        {
+                            return false;
+                        }
+                        let expected = c_sp * (f64::from(cv) - f64::from(ca));
+                        if ((fwd.barrier_ev - rev.barrier_ev) - expected).abs() > tolerance_ev
+                            || (fwd.delta_ev - expected).abs() > tolerance_ev
+                        {
+                            return false;
+                        }
+                    }
+                }
             }
-            if ca != cv
-                && let Some(&idx) = self.index.get(&(sp, EnvKey::Full { cs, ca: cv, cv: ca }))
-            {
-                return Some(self.record_reverse(&self.barrier_set.records[idx]));
+        }
+        true
+    }
+
+    /// Evaluates `(sum_delta_ev, sum_ln(k_fwd / k_rev))` around a closed `vacancy_walk` of jump
+    /// directions `0..8` returning `initial_occupancy` to itself (`(0, 0)` iff cycle-balanced).
+    pub fn cycle_log_rate_ratio(
+        &self,
+        lattice: &BccLattice,
+        initial_occupancy: &[Species],
+        vacancy_walk: &[usize],
+        temperature_k: f64,
+    ) -> Result<(f64, f64), FeCrError> {
+        use crate::fecr::FeCrJump;
+        use okrates_core::Model;
+
+        let model = FeCrModel::new(lattice.clone(), self.clone(), 1.0e13, temperature_k)?;
+        let mut state = model.state(initial_occupancy.to_vec())?;
+        let mut sum_delta_ev = 0.0_f64;
+        let mut sum_ln_ratio = 0.0_f64;
+        for &dir in vacancy_walk {
+            if dir >= 8 {
+                return Err(FeCrError::InvalidDirection(dir));
             }
+            let v_site = state.vacancy();
+            let a_site = lattice.neighbor(v_site, dir);
+            let Some(resolved) = self.resolve(lattice, state.occupancy(), v_site, a_site) else {
+                return Err(FeCrError::BarrierTable(format!(
+                    "unresolved environment on jump direction {dir} from site {v_site}"
+                )));
+            };
+            let kf = model.rate(&state, dir);
+            if !kf.is_finite() || kf <= 0.0 {
+                return Err(FeCrError::BarrierTable(format!(
+                    "non-positive or non-finite forward jump rate {kf} on direction {dir}"
+                )));
+            }
+            model.apply(&mut state, &FeCrJump { direction: dir })?;
+            let kr = model.rate(&state, 7 - dir);
+            if !kr.is_finite() || kr <= 0.0 {
+                return Err(FeCrError::BarrierTable(format!(
+                    "non-positive or non-finite reverse jump rate {kr} on direction {}",
+                    7 - dir
+                )));
+            }
+            sum_delta_ev += resolved.delta_ev;
+            sum_ln_ratio += kf.ln() - kr.ln();
         }
-
-        if let Some(&idx) = self.index.get(&(sp, EnvKey::Pair { ca, cv })) {
-            return Some(self.record_forward(&self.barrier_set.records[idx]));
+        if state.occupancy() != initial_occupancy {
+            return Err(FeCrError::BarrierTable(
+                "vacancy walk does not close to initial occupancy".to_string(),
+            ));
         }
-        if ca != cv
-            && let Some(&idx) = self.index.get(&(sp, EnvKey::Pair { ca: cv, cv: ca }))
-        {
-            return Some(self.record_reverse(&self.barrier_set.records[idx]));
-        }
-
-        if self.uses_saddle_shell
-            && let Some(&idx) = self.index.get(&(sp, EnvKey::Saddle { cs }))
-        {
-            return Some(self.record_forward(&self.barrier_set.records[idx]));
-        }
-
-        if let Some(&idx) = self.index.get(&(sp, EnvKey::Wildcard)) {
-            return Some(self.record_forward(&self.barrier_set.records[idx]));
-        }
-        None
+        Ok((sum_delta_ev, sum_ln_ratio))
     }
 }
 

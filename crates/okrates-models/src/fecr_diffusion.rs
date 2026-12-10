@@ -347,13 +347,13 @@ pub fn origin_slope(times: &[f64], values: &[f64]) -> f64 {
     if den_u == 0.0 || !den_u.is_finite() {
         return f64::NAN;
     }
-    let v_scale = values.iter().fold(0.0_f64, |acc, &v| acc.max(v.abs()));
+    // Samples at `t == 0` carry no weight in the slope, so they must not set `v_scale`.
+    let weighted = || times.iter().zip(values).filter(|&(&t, _)| t != 0.0);
+    let v_scale = weighted().fold(0.0_f64, |acc, (_, &v)| acc.max(v.abs()));
     if v_scale == 0.0 {
         return 0.0;
     }
-    let num_uw: f64 = times
-        .iter()
-        .zip(values)
+    let num_uw: f64 = weighted()
         .map(|(&t, &v)| (t / t_scale) * (v / v_scale))
         .sum();
     scale_slope_ratio(num_uw / den_u, v_scale, t_scale)
@@ -404,6 +404,14 @@ pub fn ols_slope(times: &[f64], values: &[f64]) -> f64 {
     if den_u == 0.0 || !den_u.is_finite() {
         return f64::NAN;
     }
+    // Samples at `u_i == mean_u` carry no weight in the slope, so they must not set the
+    // offset or scale; dropping them is exact because the kept `u_i - mean_u` still sum to zero.
+    let (u, values): (Vec<f64>, Vec<f64>) = u
+        .iter()
+        .zip(values)
+        .filter(|&(&ui, _)| ui != mean_u)
+        .map(|(&ui, &v)| (ui, v))
+        .unzip();
     let v0 = values[0];
     let dv_max = values
         .iter()
@@ -423,7 +431,7 @@ pub fn ols_slope(times: &[f64], values: &[f64]) -> f64 {
     if w.iter().all(|&wi| wi == w[0]) {
         return 0.0;
     }
-    let mean_w = w.iter().sum::<f64>() / n;
+    let mean_w = w.iter().sum::<f64>() / w.len() as f64;
     let num_uw: f64 = u
         .iter()
         .zip(&w)
@@ -629,12 +637,14 @@ pub fn run_composition<E: Energetics + Clone + Sync>(
     run_transport(model, cr_count, seed_base, runs, &config, anneal_sweeps)
 }
 
-/// Ensemble means and standard errors `(mean, se)` of diffusivities, correlation factor `f`, and window drift.
+/// Ensemble `(mean, se)` diffusivity and ratio summaries, plus scalar `mean_jumps` and `window_drift_ratio`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Summary {
     pub vacancy: (f64, f64),
     pub tracer: [(f64, f64); 2],
     pub tracer_all: (f64, f64),
+    /// Paired ratio-of-means `mean(D*_Cr) / mean(D*_Fe)` and delete-1 jackknife SE (`(NaN, NaN)` in pure Fe or pure Cr).
+    pub tracer_ratio: (f64, f64),
     pub collective: [(f64, f64); 3],
     /// Consistent ratio-of-means `n_atoms * mean(D*_all) / mean(D_v)` and delete-1 jackknife SE.
     pub f: (f64, f64),
@@ -643,7 +653,7 @@ pub struct Summary {
     pub window_drift_ratio: f64,
 }
 
-/// Reduces replica runs to ensemble `(mean, se)` transport coefficients (`tracer[1]` is `(NaN, NaN)` when `n_cr == 0`).
+/// Reduces replica runs to ensemble `(mean, se)` transport coefficients (`tracer[0]` is `(NaN, NaN)` when `n_cr >= n_atoms`; `tracer[1]` is `(NaN, NaN)` when `n_cr == 0`).
 pub fn summarize(runs: &[ReplicaRun], n_cr: usize, n_atoms: usize) -> Summary {
     let column = |f: &dyn Fn(&ReplicaEstimate) -> f64| {
         let values: Vec<f64> = runs.iter().map(|r| f(&r.estimate)).collect();
@@ -651,6 +661,13 @@ pub fn summarize(runs: &[ReplicaRun], n_cr: usize, n_atoms: usize) -> Summary {
     };
     let numerators: Vec<f64> = runs.iter().map(|r| r.estimate.tracer_all).collect();
     let denominators: Vec<f64> = runs.iter().map(|r| r.estimate.vacancy).collect();
+    let tracer_ratio = if n_cr == 0 || n_cr >= n_atoms {
+        (f64::NAN, f64::NAN)
+    } else {
+        let d_cr: Vec<f64> = runs.iter().map(|r| r.estimate.tracer[1]).collect();
+        let d_fe: Vec<f64> = runs.iter().map(|r| r.estimate.tracer[0]).collect();
+        jackknife_ratio_mean_se(&d_cr, &d_fe, 1.0)
+    };
     let window_drift_ratio = if runs
         .iter()
         .all(|r| r.early_tracer_all.is_some() && r.late_tracer_all.is_some())
@@ -672,7 +689,11 @@ pub fn summarize(runs: &[ReplicaRun], n_cr: usize, n_atoms: usize) -> Summary {
     Summary {
         vacancy: column(&|e| e.vacancy),
         tracer: [
-            column(&|e| e.tracer[0]),
+            if n_cr >= n_atoms {
+                (f64::NAN, f64::NAN)
+            } else {
+                column(&|e| e.tracer[0])
+            },
             if n_cr == 0 {
                 (f64::NAN, f64::NAN)
             } else {
@@ -680,6 +701,7 @@ pub fn summarize(runs: &[ReplicaRun], n_cr: usize, n_atoms: usize) -> Summary {
             },
         ],
         tracer_all: column(&|e| e.tracer_all),
+        tracer_ratio,
         collective: [
             column(&|e| e.collective[0]),
             column(&|e| e.collective[1]),

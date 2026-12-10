@@ -1,4 +1,4 @@
-//! BarrierRecord v1 schema and thermodynamic detailed-balance validator.
+//! BarrierRecord v1 schema and pairwise transition reciprocity validator.
 
 use std::collections::HashSet;
 use std::error::Error;
@@ -23,9 +23,10 @@ pub struct BarrierProvenance {
 /// Elementary transition barrier record with forward/reverse consistency and optional UQ (`barrier_std_ev`).
 ///
 /// Sign convention: `delta_energy_ev = E_final - E_initial`. [`BarrierSet::validate`] checks
-/// `|(forward_barrier_ev - reverse_barrier_ev) - delta_energy_ev| <= tolerance_ev` (energy-level
-/// reciprocity). Use [`Self::equilibrium_rate_ratio`] to inspect rate-level detailed balance when
-/// `reverse_attempt_frequency_hz` is specified.
+/// `|(forward_barrier_ev - reverse_barrier_ev) - delta_energy_ev| <= tolerance_ev` (pairwise
+/// energy-level reciprocity; global equilibrium on a state graph additionally requires cycle
+/// consistency of `delta_energy_ev` across closed walks). Use [`Self::equilibrium_rate_ratio`] to
+/// inspect single-transition rate reciprocity when `reverse_attempt_frequency_hz` is specified.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BarrierRecord {
     pub id: String,

@@ -6,7 +6,9 @@
 //!
 //! Prints four benchmark sections (`fecr_ris_application_scaling`,
 //! `fecr_ris_capacity_invariance`, `fecr_ris_floor_policy_sensitivity`,
-//! `cross_template_application_throughput`) and finishes with `all_parity = PARITY_OK`.
+//! `cross_template_application_throughput`; `mean_affected` and parity come from a 64-step
+//! direct-vs-incremental prefix, while throughput uses warmed `--steps` timing runs) and finishes
+//! with `all_parity = PARITY_OK`.
 
 use std::env;
 use std::error::Error;

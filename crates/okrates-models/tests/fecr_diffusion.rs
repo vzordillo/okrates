@@ -463,3 +463,86 @@ fn slope_estimators_recover_representable_ratios_across_extreme_regimes() {
     assert!(((ols_slope(&sym_t, &sym_v) - 1.0e-18) / 1.0e-18).abs() <= 1e-12);
     assert!((ols_slope(&t_308, &v_opp) - 2.0).abs() <= 1e-12);
 }
+
+#[test]
+fn summarize_reports_nan_for_pure_cr_d_fe_and_paired_jackknife_tracer_ratio() {
+    use okrates_models::fecr_diffusion::ReplicaRun;
+
+    // Pure Cr (`n_cr == n_atoms`) leaves D*_Fe and D*_Cr/D*_Fe undefined (`NaN`), matching pure Fe for D*_Cr.
+    let pure_cr_model = FeCrModel::new(
+        BccLattice::new([2, 2, 2]).unwrap(),
+        PairEnergetics::illustrative(),
+        1.0e13,
+        800.0,
+    )
+    .unwrap();
+    let cfg = TransportConfig::from_origin(1.0e-6, 4, 2.855e-10);
+    let pure_cr_runs = run_transport(&pure_cr_model, 15, 42, 4, &cfg, 0).unwrap();
+    let pure_cr_sum = summarize(&pure_cr_runs, 15, 15);
+    assert!(pure_cr_sum.tracer[0].0.is_nan() && pure_cr_sum.tracer[0].1.is_nan());
+    assert!(pure_cr_sum.tracer[1].0.is_finite() && pure_cr_sum.tracer[1].1.is_finite());
+    assert!(pure_cr_sum.tracer_ratio.0.is_nan() && pure_cr_sum.tracer_ratio.1.is_nan());
+
+    let make_run = |d_fe: f64, d_cr: f64| ReplicaRun {
+        estimate: ReplicaEstimate {
+            tracer: [d_fe, d_cr],
+            tracer_all: 0.5 * (d_fe + d_cr),
+            collective: [d_fe, 0.0, d_cr],
+            s: d_fe + d_cr,
+            vacancy: d_fe,
+        },
+        early_tracer_all: None,
+        late_tracer_all: None,
+        fired: 10,
+        anneal_energy: Vec::new(),
+        final_sro_alpha1: None,
+    };
+
+    // Proportional pairs yield exact ratio 2.0 and zero delete-1 jackknife SE.
+    let correlated: Vec<ReplicaRun> = [1.0, 2.0, 3.0, 4.0]
+        .into_iter()
+        .map(|s| make_run(s, 2.0 * s))
+        .collect();
+    let corr_sum = summarize(&correlated, 1, 2);
+    assert!((corr_sum.tracer_ratio.0 - 2.0).abs() <= 1e-15);
+    assert!(
+        corr_sum.tracer_ratio.1 <= 1e-15,
+        "got {}",
+        corr_sum.tracer_ratio.1
+    );
+
+    // Non-proportional mixed pairs yield an exact nonzero delete-1 jackknife SE.
+    let mixed_pairs = [(1.0_f64, 2.0_f64), (2.0, 3.0), (1.5, 4.5), (2.5, 5.5)];
+    let mixed: Vec<ReplicaRun> = mixed_pairs
+        .into_iter()
+        .map(|(fe, cr)| make_run(fe, cr))
+        .collect();
+    let mixed_sum = summarize(&mixed, 1, 2);
+    let expected_ratio = 15.0_f64 / 7.0;
+    let loo = [13.0_f64 / 6.0, 12.0 / 5.0, 10.5 / 5.5, 9.5 / 4.5];
+    let mean_loo = loo.iter().sum::<f64>() / 4.0;
+    let expected_se = (0.75 * loo.iter().map(|&x| (x - mean_loo).powi(2)).sum::<f64>()).sqrt();
+    assert!(expected_se > 0.1);
+    assert!((mixed_sum.tracer_ratio.0 - expected_ratio).abs() <= 1e-14);
+    assert!(
+        (mixed_sum.tracer_ratio.1 - expected_se).abs() <= 1e-14,
+        "got {} expected {expected_se}",
+        mixed_sum.tracer_ratio.1
+    );
+}
+
+#[test]
+fn slope_estimators_ignore_zero_weight_samples_when_rescaling() {
+    use okrates_models::fecr_diffusion::ols_slope;
+
+    let o = origin_slope(&[0.0, 1.0, 1.0e155], &[1.0e308, 1.0e100, 0.0]);
+    assert!(
+        ((o - 1.0e-210) / 1.0e-210).abs() <= 1e-12,
+        "origin_slope={o:e}"
+    );
+    let l = ols_slope(
+        &[0.0, 0.0, -1.0e155, 1.0e155],
+        &[1.0e307, -1.0e307, -1.0e100, 1.0e100],
+    );
+    assert!(((l - 1.0e-55) / 1.0e-55).abs() <= 1e-12, "ols_slope={l:e}");
+}
