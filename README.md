@@ -390,7 +390,7 @@ species = [E, S, ES, P]
 initial = [20, 80, 0, 0] k_bind = 0.02 k_unbind = 0.5 k_cat = 0.4
 t_end = 15 runs = 64 seed = 42
 mean_counts = [13.656250, 18.718750, 6.343750, 54.937500]
-mean_firings = [130.781250, 69.500000, 54.937500] mean_steps = 256.218750
+mean_firings = [130.781250, 69.500000, 54.937500] mean_steps = 255.218750
 conservation = verified
 ```
 

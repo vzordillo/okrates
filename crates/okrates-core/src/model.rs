@@ -9,7 +9,8 @@ use crate::incremental::IncrementalModel;
 /// Baseline KMC model contract: enumerates `(event, rate)` pairs and applies transitions.
 ///
 /// Rates are in inverse time units; zero-rate events are ignored by the engine.
-/// Implementations must leave `state` logically unchanged when `apply` returns `Err`.
+/// Implementations must leave logical simulation `state` (every observable and checkpointed
+/// field) unchanged when `apply` returns `Err`; uncheckpointed diff scratch buffers may be cleared.
 pub trait Model {
     type State;
     type Event;

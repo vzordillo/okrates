@@ -3,8 +3,9 @@
 //! Usage:
 //! `cargo run --release -p okrates-models --example surface_catalysis -- [seed] [runs] [t_end] [nx] [ny] [p_co_bar] [p_o2_bar]`.
 //!
-//! Prints ensemble-mean surface coverages (`theta_CO`, `theta_O`, `theta_empty`), steady
-//! CO2 turnover frequency (`TOF`, `s^-1 site^-1`), and `conservation = verified`.
+//! Prints ensemble-mean endpoint surface coverages (`theta_CO`, `theta_O`, `theta_empty`),
+//! cumulative CO2 turnover frequency over `[0, t_end]` from an initially empty surface
+//! (`TOF`, `s^-1 site^-1`), and `conservation = verified`.
 
 use std::env;
 use std::process::exit;

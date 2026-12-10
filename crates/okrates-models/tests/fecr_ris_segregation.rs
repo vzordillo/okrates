@@ -676,3 +676,45 @@ fn t6_determinism_and_conservation_smoke() {
     assert_eq!(sum_a.doses.len(), 4);
     assert_eq!(sum_a.d_planes.len(), 16);
 }
+
+#[test]
+fn t7_window_end_counters_and_single_replica_nan_se() {
+    let model = test_model([8, 6, 6], vec![0], 1.0e3, 32);
+
+    // Sub-step window `dpa_end = 1e-14` (`t_end = 1e-17` s): the first step crosses `t_end`, so
+    // window counters reflect `[0, t_end]` (`0` steps and `0` created defects), while `steps == 1`
+    // records the committed engine step and `runs == 1` reports `NaN` standard errors.
+    let tiny_cfg = RisSegregationConfig::uniform(43, 1.0e-14, 1, 0.0, 4, 1, 7).unwrap();
+    let tiny_reps = run_ris_segregation(&model, &tiny_cfg).unwrap();
+    let r0 = &tiny_reps[0];
+    assert_eq!(r0.steps, 1);
+    assert_eq!(r0.steps_in_window, 0);
+    assert_eq!(r0.created, 0);
+    assert_eq!(r0.recombined, 0);
+    assert_eq!(r0.absorbed_v, 0);
+    assert_eq!(r0.absorbed_i, 0);
+
+    let tiny_sum = summarize_ris_segregation(&tiny_reps).unwrap();
+    assert_eq!(tiny_sum.runs, 1);
+    assert_eq!(tiny_sum.mean_steps, 1.0);
+    assert_eq!(tiny_sum.mean_steps_in_window, 0.0);
+    assert_eq!(tiny_sum.mean_created, 0.0);
+    assert!(tiny_sum.c_cr_gb[0].1.is_nan());
+    assert!(tiny_sum.c_cr_bulk[0].1.is_nan());
+    assert!(tiny_sum.s_cr_tot_nm[0].1.is_nan());
+    assert!(tiny_sum.s_cr_linear_nm[0].1.is_nan());
+    assert!(tiny_sum.v_mean_total.1.is_nan());
+    assert!(tiny_sum.i_mean_total.1.is_nan());
+    assert!(tiny_sum.profile_c_cr.iter().all(|(_, se)| se.is_nan()));
+
+    // Multi-replica run: window counters match exact defect conservation at `t_end`.
+    let multi_cfg = RisSegregationConfig::uniform(43, 2.0e-3, 4, 5.0e-4, 6, 4, 7).unwrap();
+    let multi_reps = run_ris_segregation(&model, &multi_cfg).unwrap();
+    for rep in &multi_reps {
+        assert!(rep.steps_in_window <= rep.steps);
+        assert!(rep.recombined + rep.absorbed_v <= rep.created);
+        assert!(rep.recombined + rep.absorbed_i <= rep.created);
+    }
+    let multi_sum = summarize_ris_segregation(&multi_reps).unwrap();
+    assert!(multi_sum.s_cr_tot_nm.iter().all(|(_, se)| se.is_finite()));
+}
