@@ -25,7 +25,7 @@ jobs:
       # rustup reads rust-toolchain.toml; the parity tests run `cargo run`.
       - run: rustup show
       - run: python -m pip install maturin==1.16.0 pytest==9.2.0
-      - run: maturin build --locked --interpreter python --out dist
+      - run: maturin build --release --locked --interpreter python --out dist
       # numpy is a runtime dependency; install it from PyPI, then okrates only from dist/.
       - run: python -m pip install "numpy>=2.2"
       - run: python -m pip install --no-index --find-links dist okrates
