@@ -20,8 +20,8 @@ use okrates_core::Checkpointable;
 
 use crate::bcc::BccLattice;
 use crate::fecr::{
-    Energetics, FeCrError, FeCrModel, Species, decode_fecr_state, encode_fecr_common_params,
-    encode_fecr_state,
+    Energetics, FeCrError, FeCrJump, FeCrModel, FeCrState, Species, decode_fecr_state,
+    encode_fecr_common_params, encode_fecr_state,
 };
 use crate::vacancy::BOLTZMANN_EV_PER_K;
 
@@ -211,6 +211,26 @@ fn region(lattice: &BccLattice, sites: &[usize]) -> Vec<usize> {
     out
 }
 
+/// Number of θ in [`Martinez2012::ln_rate_derivatives`].
+pub const MIGRATION_PARAMETER_COUNT: usize = 6;
+
+/// Spectator sites of the saddle for `p` jumping into `q`: 1NN of `p` that are 2NN of `q`,
+/// then 2NN of `p` that are 1NN of `q`, excluding `p` and `q`.
+fn saddle_spectators(lattice: &BccLattice, q: usize, p: usize) -> impl Iterator<Item = usize> + '_ {
+    lattice
+        .neighbors(p)
+        .iter()
+        .filter(move |k| lattice.second_neighbors(q).contains(k))
+        .chain(
+            lattice
+                .second_neighbors(p)
+                .iter()
+                .filter(move |k| lattice.neighbors(q).contains(k)),
+        )
+        .copied()
+        .filter(move |&k| k != p && k != q)
+}
+
 /// Temperature- and local-concentration-dependent M12 1NN/2NN pair energetics (energies in eV, rates in s⁻¹).
 #[derive(Clone, Debug)]
 pub struct Martinez2012 {
@@ -295,7 +315,7 @@ impl Martinez2012 {
             policy,
             floor_activations: std::sync::Arc::default(),
         };
-        model.fit_saddle();
+        model.fit_saddle([DH0_FE, DH2_CR, DH0_CR, DH2_FE]);
         if !kt.is_finite()
             || !omega_scale.is_finite()
             || model.g_aa.iter().any(|v| !v.is_finite())
@@ -308,12 +328,14 @@ impl Martinez2012 {
         Ok(model)
     }
 
-    fn fit_saddle(&mut self) {
+    /// Fits the saddle table to `dh = [DH0_FE, DH2_CR, DH0_CR, DH2_FE]` (θ order of
+    /// [`Self::ln_rate_derivatives`]); `self.saddle` must be zero on entry.
+    fn fit_saddle(&mut self, dh: [f64; 4]) {
         let lattice = BccLattice::new([6, 6, 6]).expect("6x6x6 is a valid lattice");
         let site = |p: [i64; 3]| lattice.site_at(p).expect("valid BCC position");
         let ts = self.temperature_k * BOLTZMANN_EV_PER_K * DS_MIG;
-        let dh0 = [DH0_FE, DH0_CR];
-        let dh2 = [DH2_FE, DH2_CR];
+        let dh0 = [dh[0], dh[2]];
+        let dh2 = [dh[3], dh[1]];
         let vacancy = site([5, 5, 5]);
         let species = [Species::Fe, Species::Cr];
         let mut saddle = [[0.0; 2]; 2];
@@ -402,6 +424,62 @@ impl Martinez2012 {
             }
         }
         self
+    }
+
+    /// Refits the saddle table to migration enthalpies `dh = [DH0_FE, DH2_CR, DH0_CR, DH2_FE]`
+    /// in eV (test hook for finite differences; the defaults are the M12 values).
+    #[doc(hidden)]
+    pub fn with_migration_enthalpies(mut self, dh: [f64; 4]) -> Self {
+        self.saddle = [[0.0; 2]; 2];
+        self.fit_saddle(dh);
+        self
+    }
+
+    /// Writes `∂ln k/∂θ` for `atom_site` jumping into `vacancy_site` to `out[..6]`, with
+    /// θ = (DH0_FE, DH2_CR, DH0_CR, DH2_FE in eV, ln ν_Fe, ln ν_Cr), and returns whether the
+    /// barrier floor is active (`raw <= max(0, dE)`, the kink included). Under
+    /// [`BarrierFloorPolicy::SymmetricFloor`] a floored jump has zero DH derivatives.
+    /// Writes `NaN` if the sites violate single-vacancy invariants.
+    pub fn ln_rate_derivatives(
+        &self,
+        lattice: &BccLattice,
+        occupancy: &[Species],
+        vacancy_site: usize,
+        atom_site: usize,
+        out: &mut [f64],
+    ) -> bool {
+        let out = &mut out[..MIGRATION_PARAMETER_COUNT];
+        out.fill(0.0);
+        let raw = self.barrier_raw(lattice, occupancy, vacancy_site, atom_site);
+        let de = self.exchange_delta(lattice, occupancy, vacancy_site, atom_site);
+        if !raw.is_finite() || !de.is_finite() {
+            out.fill(f64::NAN);
+            return false;
+        }
+        let floored = raw <= de.max(0.0);
+        let jumper = if occupancy[atom_site] == Species::Fe {
+            0
+        } else {
+            1
+        };
+        out[4 + jumper] = 1.0;
+        if floored && self.policy == BarrierFloorPolicy::SymmetricFloor {
+            return true;
+        }
+        let mut n = [0_u32; 2];
+        for k in saddle_spectators(lattice, vacancy_site, atom_site) {
+            n[usize::from(occupancy[k] == Species::Cr)] += 1;
+        }
+        let scale = -1.0 / (6.0 * self.temperature_k * BOLTZMANN_EV_PER_K);
+        // Fe jumper: [Fe][Fe] is DH0_FE, [Fe][Cr] is DH2_CR; Cr jumper: [Cr][Cr] is DH0_CR, [Cr][Fe] is DH2_FE.
+        if jumper == 0 {
+            out[0] = scale * f64::from(n[0]);
+            out[1] = scale * f64::from(n[1]);
+        } else {
+            out[2] = scale * f64::from(n[1]);
+            out[3] = scale * f64::from(n[0]);
+        }
+        floored
     }
 
     pub fn temperature_k(&self) -> f64 {
@@ -547,20 +625,7 @@ impl Martinez2012 {
             Species::Vacancy => return f64::NAN,
         };
         let mut spectators = 0.0;
-        let candidates = lattice
-            .neighbors(p)
-            .iter()
-            .filter(|k| lattice.second_neighbors(q).contains(k))
-            .chain(
-                lattice
-                    .second_neighbors(p)
-                    .iter()
-                    .filter(|k| lattice.neighbors(q).contains(k)),
-            );
-        for &k in candidates {
-            if k == p || k == q {
-                continue;
-            }
+        for k in saddle_spectators(lattice, q, p) {
             let neighbour = match occupancy[k] {
                 Species::Fe => 0,
                 Species::Cr => 1,
@@ -680,6 +745,27 @@ impl Energetics for Martinez2012 {
             });
         }
         Ok(())
+    }
+}
+
+impl okrates_core::sensitivity::RateDerivatives for FeCrModel<Martinez2012> {
+    fn parameter_count(&self) -> usize {
+        MIGRATION_PARAMETER_COUNT
+    }
+
+    fn ln_rate_derivatives(&self, state: &FeCrState, event: &FeCrJump, out: &mut [f64]) {
+        if event.direction >= 8 {
+            out.fill(f64::NAN);
+            return;
+        }
+        let target = self.lattice().neighbor(state.vacancy(), event.direction);
+        self.energetics().ln_rate_derivatives(
+            self.lattice(),
+            state.occupancy(),
+            state.vacancy(),
+            target,
+            out,
+        );
     }
 }
 
