@@ -643,6 +643,10 @@ pub struct RisSegregationConfig {
     pub steady_start_dpa: f64,
     pub bulk_min_distance_planes: usize,
     pub runs: usize,
+    /// Base seed of the ensemble. The initial alloy and dynamics streams of replica `id` are
+    /// keyed by `(seed, id)`, but its Frenkel-pair creation stream is keyed by the sum
+    /// `seed + id` (wrapping). Batches that are pooled or treated as independent need
+    /// non-overlapping `seed..seed + runs` ranges, or they share creation draws.
     pub seed: u64,
     pub lattice_a_m: f64,
     pub max_steps: Option<u64>,
@@ -1101,6 +1105,9 @@ fn run_single_replica(
 }
 
 /// Runs an ensemble of `config.runs` independent grain-boundary RIS replicas in parallel.
+///
+/// Independence holds within one call; see [`RisSegregationConfig::seed`] before pooling
+/// several calls.
 pub fn run_ris_segregation(
     model: &FeCrRis,
     config: &RisSegregationConfig,
