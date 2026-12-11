@@ -697,6 +697,56 @@ def import_aiida_qe_barriers(payload_json: str) -> BarrierTableConfig:
     )
 
 
+def fecr_martinez_sensitivity(
+    temperature_k: float,
+    cr_count: int,
+    replicas: int,
+    jumps: float,
+    delta_scale: float = 1.0,
+    seed_base: int = 8_000_000,
+    theta: str = "all",
+    horizon: Literal["seconds", "jumps"] = "seconds",
+) -> dict[str, dict[str, Any]]:
+    """Central finite-difference d ln R / d theta of the Martinez 2012 tracer diffusivities.
+
+    Binding of the Rust ``fecr_martinez_fd`` module (R-0008 setup: 6x6x6 cells).
+    ``theta`` is ``"all"`` or comma-separated indices 0 to 5 into
+    (DH0_FE, DH2_CR, DH0_CR, DH2_FE, ln_nu_Fe, ln_nu_Cr). Returns, per theta name,
+    ``{"delta", "floored_plus", "floored_minus", "observables": {name: {"value", "se"}}}``
+    for the observables D_Fe, D_Cr and D_Cr/D_Fe. ``se`` is a delete-1 jackknife error.
+    """
+    return _okrates.fecr_martinez_sensitivity(
+        temperature_k,
+        cr_count,
+        replicas,
+        jumps,
+        delta_scale,
+        seed_base,
+        theta,
+        horizon,
+    )
+
+
+def first_order_variance(
+    j: npt.ArrayLike,
+    sigma: npt.ArrayLike,
+    j_cov: npt.ArrayLike,
+) -> tuple[float, float]:
+    """Return ``(J^T Sigma J, tr(Sigma Cov(J_hat)))`` from the Rust ``uncertainty::first_order``.
+
+    ``j`` has shape ``(p,)``; ``sigma`` (symmetric) and ``j_cov`` have shape ``(p, p)``.
+    Raises ``ValueError`` on a shape mismatch or an asymmetric ``sigma``.
+    """
+    j_arr = np.asarray(j, dtype=np.float64)
+    sigma_arr = np.asarray(sigma, dtype=np.float64)
+    cov_arr = np.asarray(j_cov, dtype=np.float64)
+    if j_arr.ndim != 1 or sigma_arr.ndim != 2 or cov_arr.ndim != 2:
+        raise ValueError("j must be 1-D and sigma, j_cov 2-D")
+    return _okrates.first_order_variance(
+        j_arr.tolist(), sigma_arr.tolist(), cov_arr.tolist()
+    )
+
+
 def fecr_diffusion(
     *,
     cells: tuple[int, int, int],
@@ -770,6 +820,8 @@ __all__ = [
     "SamplingConfig",
     "fecr_diffusion",
     "fecr_illustrative_energetics",
+    "fecr_martinez_sensitivity",
+    "first_order_variance",
     "import_aiida_qe_barriers",
     "import_pymatgen_vasp_barriers",
     "jump_rate",

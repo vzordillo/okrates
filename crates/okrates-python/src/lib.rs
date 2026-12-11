@@ -1,5 +1,6 @@
 //! Native PyO3 extension (`_okrates`) wrapped by the typed `okrates` Python package.
 
+use okrates_core::uncertainty::first_order;
 use okrates_core::{
     Checkpointable, KmcRng, SampleGrid, SamplingError, Simulation, Step, StreamRole,
 };
@@ -11,12 +12,15 @@ use okrates_models::fecr_diffusion::{
     run_transport, summarize,
 };
 use okrates_models::fecr_martinez::{BarrierFloorPolicy, Martinez2012, params};
+use okrates_models::fecr_martinez_fd::{
+    DEFAULT_DELTA, FdConfig, Horizon, OBSERVABLE_NAMES, THETA_NAMES, fd_sensitivity,
+};
 use okrates_models::tabulated::TabulatedEnergetics;
 use okrates_models::vacancy::VacancyDiffusion;
 use okrates_schema::{BarrierSet, import_aiida_qe_json, import_pymatgen_vasp_json};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::PyBytes;
+use pyo3::types::{PyBytes, PyDict};
 
 type FeCrTransportRaw = (
     Vec<f64>,
@@ -669,6 +673,134 @@ fn run_kawasaki_anneal(
     }
 }
 
+fn parse_theta_selection(theta: &str) -> PyResult<Vec<usize>> {
+    if theta == "all" {
+        return Ok((0..THETA_NAMES.len()).collect());
+    }
+    let indices = theta
+        .split(',')
+        .map(|part| {
+            part.trim()
+                .parse::<usize>()
+                .ok()
+                .filter(|&i| i < THETA_NAMES.len())
+                .ok_or_else(|| {
+                    value_error(format!(
+                        "theta must be \"all\" or comma-separated indices 0 to {}, got {theta:?}",
+                        THETA_NAMES.len() - 1
+                    ))
+                })
+        })
+        .collect::<PyResult<Vec<usize>>>()?;
+    Ok(indices)
+}
+
+/// Central finite-difference sensitivities of the Martinez 2012 tracer diffusivities
+/// (`okrates_models::fecr_martinez_fd`, the R-0008 setup). Returns, per theta name,
+/// `{"delta", "floored_plus", "floored_minus", "observables": {name: {"value", "se"}}}`.
+#[pyfunction]
+#[pyo3(signature = (
+    temperature_k,
+    cr_count,
+    replicas,
+    jumps,
+    delta_scale = 1.0,
+    seed_base = 8_000_000,
+    theta = "all",
+    horizon = "seconds"
+))]
+#[allow(clippy::too_many_arguments)]
+fn fecr_martinez_sensitivity<'py>(
+    py: Python<'py>,
+    temperature_k: f64,
+    cr_count: usize,
+    replicas: u64,
+    jumps: f64,
+    delta_scale: f64,
+    seed_base: u64,
+    theta: &str,
+    horizon: &str,
+) -> PyResult<Bound<'py, PyDict>> {
+    let horizon = match horizon {
+        "seconds" => Horizon::BaseSeconds,
+        "jumps" => Horizon::Jumps,
+        other => {
+            return Err(value_error(format!(
+                "horizon must be \"seconds\" or \"jumps\", got {other:?}"
+            )));
+        }
+    };
+    let indices = parse_theta_selection(theta)?;
+    if !temperature_k.is_finite()
+        || temperature_k <= 0.0
+        || replicas < 2
+        || !jumps.is_finite()
+        || jumps <= 0.0
+        || !delta_scale.is_finite()
+        || delta_scale <= 0.0
+    {
+        return Err(value_error(
+            "temperature_k, jumps and delta_scale must be finite and positive, and replicas at least 2",
+        ));
+    }
+    let mut config = FdConfig::r0008(temperature_k, cr_count, replicas, jumps, seed_base);
+    config.horizon = horizon;
+    let results = py
+        .detach(move || {
+            indices
+                .into_iter()
+                .map(|i| fd_sensitivity(&config, i, DEFAULT_DELTA[i] * delta_scale))
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .map_err(transport_error_to_py)?;
+    let out = PyDict::new(py);
+    for result in results {
+        let entry = PyDict::new(py);
+        entry.set_item("delta", result.delta)?;
+        entry.set_item("floored_plus", result.plus.floored)?;
+        entry.set_item("floored_minus", result.minus.floored)?;
+        let observables = PyDict::new(py);
+        for (name, fd) in OBSERVABLE_NAMES.iter().zip(result.estimates) {
+            let item = PyDict::new(py);
+            item.set_item("value", fd.value)?;
+            item.set_item("se", fd.se)?;
+            observables.set_item(name, item)?;
+        }
+        entry.set_item("observables", observables)?;
+        out.set_item(THETA_NAMES[result.theta_index], entry)?;
+    }
+    Ok(out)
+}
+
+/// `(J^T Sigma J, tr(Sigma Cov(J-hat)))` of `okrates_core::uncertainty::first_order`. The shape
+/// and symmetry checks mirror the Rust function's assertions and raise `ValueError` instead of
+/// panicking.
+#[pyfunction]
+fn first_order_variance(
+    py: Python<'_>,
+    j: Vec<f64>,
+    sigma: Vec<Vec<f64>>,
+    j_cov: Vec<Vec<f64>>,
+) -> PyResult<(f64, f64)> {
+    let p = j.len();
+    let is_square = |m: &[Vec<f64>]| m.len() == p && m.iter().all(|row| row.len() == p);
+    if !is_square(&sigma) {
+        return Err(value_error("sigma must be p x p with p = len(j)"));
+    }
+    if !is_square(&j_cov) {
+        return Err(value_error("j_cov must be p x p with p = len(j)"));
+    }
+    let scale = sigma.iter().flatten().fold(0.0_f64, |m, v| m.max(v.abs()));
+    for a in 0..p {
+        for b in 0..a {
+            if (sigma[a][b] - sigma[b][a]).abs() > 1e-12 * scale {
+                return Err(value_error("sigma must be symmetric"));
+            }
+        }
+    }
+    Ok(py.detach(|| first_order(&j, &sigma, &j_cov)))
+}
+
 #[pyfunction]
 #[pyo3(signature = (barrier_set_json, *, temperature_k = None))]
 fn validate_barrier_set_json(
@@ -712,6 +844,8 @@ fn _okrates(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(fecr_illustrative_energetics, m)?)?;
     m.add_function(wrap_pyfunction!(run_fecr_transport, m)?)?;
     m.add_function(wrap_pyfunction!(run_kawasaki_anneal, m)?)?;
+    m.add_function(wrap_pyfunction!(fecr_martinez_sensitivity, m)?)?;
+    m.add_function(wrap_pyfunction!(first_order_variance, m)?)?;
     m.add_function(wrap_pyfunction!(validate_barrier_set_json, m)?)?;
     m.add_function(wrap_pyfunction!(import_pymatgen_vasp_barriers_json, m)?)?;
     m.add_function(wrap_pyfunction!(import_aiida_qe_barriers_json, m)?)?;
