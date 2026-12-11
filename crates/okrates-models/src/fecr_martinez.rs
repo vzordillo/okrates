@@ -427,12 +427,21 @@ impl Martinez2012 {
     }
 
     /// Refits the saddle table to migration enthalpies `dh = [DH0_FE, DH2_CR, DH0_CR, DH2_FE]`
-    /// in eV (test hook for finite differences; the defaults are the M12 values).
-    #[doc(hidden)]
-    pub fn with_migration_enthalpies(mut self, dh: [f64; 4]) -> Self {
+    /// in eV (the θ order of [`Self::ln_rate_derivatives`]); the M12 values are
+    /// [`params::DH0_FE`], [`params::DH2_CR`], [`params::DH0_CR`] and [`params::DH2_FE`], and
+    /// passing them leaves the saddle table unchanged. The migration entropy and the
+    /// attempt frequencies are not affected.
+    ///
+    /// # Errors
+    ///
+    /// [`FeCrError::NonFinite`] if any entry of `dh` is not finite.
+    pub fn with_migration_enthalpies(mut self, dh: [f64; 4]) -> Result<Self, FeCrError> {
+        if dh.iter().any(|x| !x.is_finite()) {
+            return Err(FeCrError::NonFinite);
+        }
         self.saddle = [[0.0; 2]; 2];
         self.fit_saddle(dh);
-        self
+        Ok(self)
     }
 
     /// Writes `∂ln k/∂θ` for `atom_site` jumping into `vacancy_site` to `out[..6]`, with

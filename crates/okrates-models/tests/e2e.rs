@@ -284,6 +284,37 @@ fn fecr_observables_martinez_bad_args() {
     );
 }
 
+/// About 3 s in debug.
+#[test]
+#[ignore = "full tier: e2e"]
+fn fecr_martinez_sensitivity_small() {
+    let (code, stdout, stderr) = run(example("fecr_martinez_sensitivity")
+        .args(["909.1", "2", "4", "2e3", "1", "7", "all", "seconds"]));
+    assert_eq!(code, 0, "stderr: {stderr}");
+    assert_eq!(
+        stdout,
+        include_str!("data/fecr_martinez_sensitivity_small.txt")
+    );
+}
+
+#[test]
+fn fecr_martinez_sensitivity_bad_args() {
+    let usage = "usage: fecr_martinez_sensitivity <temperature_k> <cr_count> <replicas> <jumps> [<delta_scale>=1] [<seed_base>=8000000] [<theta>=all] [<horizon>=seconds|jumps]";
+    assert_usage_error(&mut example("fecr_martinez_sensitivity"), usage);
+    assert_usage_error(
+        example("fecr_martinez_sensitivity").args(["909.1", "2", "1", "2e3"]),
+        usage,
+    );
+    assert_usage_error(
+        example("fecr_martinez_sensitivity").args(["909.1", "2", "4", "2e3", "1", "7", "6"]),
+        usage,
+    );
+    assert_usage_error(
+        example("fecr_martinez_sensitivity").args(["909.1", "2", "4", "2e3", "1", "7", "0", "x"]),
+        usage,
+    );
+}
+
 #[test]
 fn multi_vacancy_scaling_small() {
     let (code, stdout, stderr) = run(example("multi_vacancy_scaling")
