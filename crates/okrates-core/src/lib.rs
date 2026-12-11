@@ -43,6 +43,7 @@ pub mod rate;
 pub mod reference;
 pub mod rng;
 pub mod sampler;
+pub mod sensitivity;
 pub mod simulation;
 pub mod testing;
 pub mod topology;
