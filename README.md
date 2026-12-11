@@ -1,4 +1,4 @@
-# okrates — Kinetic Monte Carlo Simulation in Rust and Python
+# okrates: A Modular and Trait-Based Kinetic Monte Carlo Framework in Rust
 
 [![status](https://img.shields.io/badge/status-experimental-orange)](https://github.com/vzordillo/okrates)
 [![rust](https://github.com/vzordillo/okrates/actions/workflows/rust.yml/badge.svg?branch=main)](https://github.com/vzordillo/okrates/actions/workflows/rust.yml)
