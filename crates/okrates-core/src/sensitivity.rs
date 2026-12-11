@@ -102,6 +102,8 @@ pub enum SensitivityError<ME> {
         horizon: f64,
         time: f64,
     },
+    /// The horizon is infinite or NaN.
+    NonFiniteHorizon(f64),
 }
 
 impl<ME: Error> fmt::Display for SensitivityError<ME> {
@@ -112,6 +114,7 @@ impl<ME: Error> fmt::Display for SensitivityError<ME> {
             Self::HorizonBeforeClock { horizon, time } => {
                 write!(f, "horizon {horizon} lies before the clock at {time}")
             }
+            Self::NonFiniteHorizon(horizon) => write!(f, "horizon {horizon} is not finite"),
         }
     }
 }
@@ -206,6 +209,9 @@ impl<M: RateDerivatives> SensitivityRun<M> {
     where
         F: FnMut(&M::Event, f64),
     {
+        if !horizon.is_finite() {
+            return Err(SensitivityError::NonFiniteHorizon(horizon));
+        }
         if self.engine.clock().cmp_f64(horizon) == Ordering::Greater {
             return Err(SensitivityError::HorizonBeforeClock {
                 horizon,

@@ -455,3 +455,22 @@ fn t7_non_finite_derivative_is_an_error_before_the_step() {
         replay_accumulated(&Graph::new(THETA), &applied).to_bits()
     );
 }
+
+#[test]
+fn t8_non_finite_horizon_is_an_error_without_stepping() {
+    let mut run = SensitivityRun::new(Graph::new(THETA), 0, KmcRng::from_seed(17)).unwrap();
+    run.advance_to(1.0, |_, _| {}).unwrap();
+    let (state, steps, clock) = (*run.state(), run.steps(), run.clock());
+    let acc = run.accumulated()[0].to_bits();
+    for horizon in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+        let err = run.advance_to(horizon, |_, _| {}).unwrap_err();
+        assert!(
+            matches!(err, SensitivityError::NonFiniteHorizon(_)),
+            "{horizon}"
+        );
+        assert_eq!(*run.state(), state);
+        assert_eq!(run.steps(), steps);
+        assert_eq!(run.clock(), clock);
+        assert_eq!(run.accumulated()[0].to_bits(), acc);
+    }
+}
