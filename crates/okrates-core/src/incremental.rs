@@ -63,6 +63,10 @@ impl SumTree {
     }
 
     /// Builds a tree from finite non-negative slot `rates`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a rate is NaN, negative or infinite, or if the total overflows. Use [`SumTree::try_new`] to get an error instead.
     pub fn new(rates: &[f64]) -> Self {
         Self::try_new(rates).unwrap_or_else(|e| panic!("{e}"))
     }
@@ -106,6 +110,9 @@ impl SumTree {
         Ok(self.nodes[self.cap + slot])
     }
 
+    /// # Panics
+    ///
+    /// Panics if `slot >= self.len()`. Use [`SumTree::try_rate`] to get an error instead.
     pub fn rate(&self, slot: usize) -> f64 {
         self.try_rate(slot).unwrap_or_else(|e| panic!("{e}"))
     }
@@ -142,6 +149,9 @@ impl SumTree {
         Ok(())
     }
 
+    /// # Panics
+    ///
+    /// Panics if `slot >= self.len()`, if `rate` is NaN, negative or infinite, or if the total becomes non-finite. Use [`SumTree::try_set`] to get an error instead.
     pub fn set(&mut self, slot: usize, rate: f64) {
         self.try_set(slot, rate).unwrap_or_else(|e| panic!("{e}"));
     }

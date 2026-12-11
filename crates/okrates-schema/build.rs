@@ -94,10 +94,15 @@ fn main() {
             watch_repo_worktree(repo_root);
         }
     }
+    // Only okrates' own git dir may supply the SHA: a plain `git rev-parse` searches
+    // ancestors and would record an enclosing repository's commit for vendored or
+    // archive builds.
     let sha = non_empty_env("OKRATES_GIT_SHA")
         .or_else(|| {
+            let (git_dir, _) = git_dirs.as_ref()?;
             Command::new("git")
-                .current_dir(repo_root)
+                .arg("--git-dir")
+                .arg(git_dir)
                 .args(["rev-parse", "--short=12", "HEAD"])
                 .output()
                 .ok()

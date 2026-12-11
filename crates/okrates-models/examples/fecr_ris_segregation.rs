@@ -16,7 +16,7 @@ use std::time::Instant;
 
 use okrates_models::fecr_ris::{DumbbellParams, FeCrRis, FeCrRisParams};
 use okrates_models::fecr_ris_segregation::{
-    DEFAULT_LATTICE_A_M, RisSegregationConfig, RisSegregationSummary,
+    DEFAULT_LATTICE_A_M, RelaxationFit, RisSegregationConfig, RisSegregationSummary,
     default_bulk_min_distance_planes, fit_exponential_relaxation, run_ris_segregation,
     summarize_ris_segregation,
 };
@@ -249,6 +249,15 @@ fn fmt_opt(v: Option<f64>) -> String {
     }
 }
 
+/// Formats a fit quantity: `na` without a fit, `bound-limited` when the optimum sits at the
+/// search limit (the value is not determined by the sampled doses).
+fn fmt_fit(fit: Option<RelaxationFit>, get: impl Fn(&RelaxationFit) -> f64) -> String {
+    match fit {
+        Some(f) if f.bound_limited => "bound-limited".to_string(),
+        other => fmt_opt(other.as_ref().map(get)),
+    }
+}
+
 #[cfg(unix)]
 fn same_file_metadata(a: &fs::Metadata, b: &fs::Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
@@ -413,10 +422,10 @@ fn main() {
     println!("v_bulk_mean_se={:.12e}", summary.v_bulk_mean.1);
     println!("i_bulk_mean={:.12e}", summary.i_bulk_mean.0);
     println!("i_bulk_mean_se={:.12e}", summary.i_bulk_mean.1);
-    println!("phi_rel_c_cr_gb={}", fmt_opt(fit_gb.map(|f| f.phi_rel)));
-    println!("c_cr_gb_inf={}", fmt_opt(fit_gb.map(|f| f.y_inf)));
-    println!("phi_rel_s_cr_tot={}", fmt_opt(fit_s.map(|f| f.phi_rel)));
-    println!("s_cr_tot_inf_nm={}", fmt_opt(fit_s.map(|f| f.y_inf)));
+    println!("phi_rel_c_cr_gb={}", fmt_fit(fit_gb, |f| f.phi_rel));
+    println!("c_cr_gb_inf={}", fmt_fit(fit_gb, |f| f.y_inf));
+    println!("phi_rel_s_cr_tot={}", fmt_fit(fit_s, |f| f.phi_rel));
+    println!("s_cr_tot_inf_nm={}", fmt_fit(fit_s, |f| f.y_inf));
     println!("mean_steps={:.6}", summary.mean_steps);
     println!("mean_steps_in_window={:.6}", summary.mean_steps_in_window);
     println!("mean_created={:.6}", summary.mean_created);

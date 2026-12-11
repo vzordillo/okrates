@@ -1306,11 +1306,17 @@ pub fn summarize_ris_segregation(
 /// Fitted exponential relaxation `y(phi) = y_inf + (y0 - y_inf) * exp(-phi / phi_rel)`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RelaxationFit {
+    /// Relaxation dose; NaN when `bound_limited`.
     pub phi_rel: f64,
+    /// Plateau value; NaN when `bound_limited`.
     pub y_inf: f64,
     pub y0: f64,
     pub rmse: f64,
     pub r2: f64,
+    /// The optimum lies at the upper search limit (`100 * doses.last()`): the data are still
+    /// in the linear regime, so the relaxation dose and plateau are not determined and are
+    /// withheld (NaN). `rmse` and `r2` describe the in-window fit and remain valid.
+    pub bound_limited: bool,
 }
 
 fn eval_relaxation_sse(doses: &[f64], values: &[f64], y0: f64, phi_rel: f64) -> Option<(f64, f64)> {
@@ -1346,7 +1352,8 @@ fn eval_relaxation_sse(doses: &[f64], values: &[f64], y0: f64, phi_rel: f64) -> 
 /// Fits `y(phi) = y_inf + (y0 - y_inf) * exp(-phi / phi_rel)` with fixed `y0` by profile least squares.
 ///
 /// Uses a closed-form optimal `y_inf(phi_rel)` evaluated on a log-spaced coarse grid across
-/// `[1e-4 * doses[0], 100 * doses.last()]` followed by golden-section refinement. Returns `None`
+/// `[1e-4 * doses[0], 100 * doses.last()]` followed by golden-section refinement. If the optimum sits at the upper limit, the result has
+/// `bound_limited = true` and `phi_rel`/`y_inf` are NaN. Returns `None`
 /// if `doses.len() < 3`, inputs are non-finite or non-increasing, or values have zero variance.
 pub fn fit_exponential_relaxation(doses: &[f64], values: &[f64], y0: f64) -> Option<RelaxationFit> {
     let n = doses.len();
@@ -1434,11 +1441,14 @@ pub fn fit_exponential_relaxation(doses: &[f64], values: &[f64], y0: f64) -> Opt
         return None;
     }
 
+    // Golden-section converges to the bracket end when the optimum is at the limit.
+    let bound_limited = u_max - u_opt < 1.0e-6;
     Some(RelaxationFit {
-        phi_rel,
-        y_inf,
+        phi_rel: if bound_limited { f64::NAN } else { phi_rel },
+        y_inf: if bound_limited { f64::NAN } else { y_inf },
         y0,
         rmse,
         r2,
+        bound_limited,
     })
 }

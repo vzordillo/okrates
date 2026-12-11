@@ -246,3 +246,62 @@ fn s5_window_scores_match_single_horizon_scores() {
         assert_eq!(alone[0].to_bits(), score[0].to_bits(), "horizon {horizon}");
     }
 }
+
+/// Two-state chain at θ = 0: forward rate `exp(θ)` from state 0, reverse rate 1; relaxation time 1/2.
+struct TwoState;
+
+impl Model for TwoState {
+    type State = u8;
+    type Event = u8;
+    type Error = Infallible;
+
+    fn enumerate_events(&self, _state: &u8, emit: &mut dyn FnMut(u8, f64)) {
+        emit(0, 1.0);
+    }
+
+    fn apply(&self, state: &mut u8, _event: &u8) -> Result<(), Infallible> {
+        *state = 1 - *state;
+        Ok(())
+    }
+}
+
+impl RateDerivatives for TwoState {
+    fn parameter_count(&self) -> usize {
+        1
+    }
+
+    fn ln_rate_derivatives(&self, state: &u8, _event: &u8, out: &mut [f64]) {
+        out[0] = if *state == 0 { 1.0 } else { 0.0 };
+    }
+}
+
+/// Windowed estimate of `d<f>/dθ` (f = occupancy of state 1) after a burn-in of 5.
+fn two_state_windowed(window: f64, seed_base: u64) -> (f64, f64) {
+    let estimator = StationarySensitivity {
+        observable: |s: &u8| f64::from(*s),
+        window_start: 5.0,
+        end: 5.0 + window,
+    };
+    let samples: Vec<StationarySample> = (0..N)
+        .map(|i| {
+            estimator
+                .run(TwoState, 0, KmcRng::from_seed(seed_base + i))
+                .unwrap()
+        })
+        .collect();
+    windowed(&samples)
+}
+
+/// The windowed estimator's bias decays with window length relative to the relaxation time,
+/// not with burn-in (audit 2026-12-12, issue 1). Exact `d<f>/dθ = 1/4` at θ = 0.
+#[test]
+#[ignore = "full tier: statistical"]
+fn s6_window_length_controls_bias_on_two_state_chain() {
+    let exact = 0.25;
+    let (long, long_se) = two_state_windowed(200.0, 70_000);
+    assert_within("S6 window 200", long, long_se, exact);
+    let (short, short_se) = two_state_windowed(0.1, 70_000);
+    let z = (exact - short) / short_se;
+    println!("S6 window 0.1: estimate {short}, se {short_se}, deficit z {z}");
+    assert!(z > 5.0, "window 0.1 is not biased low: z = {z}");
+}
