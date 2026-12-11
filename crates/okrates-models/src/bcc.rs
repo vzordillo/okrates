@@ -97,15 +97,25 @@ impl BccLattice {
         2 * self.cells[0] * self.cells[1] * self.cells[2]
     }
 
+    /// # Panics
+    ///
+    /// Panics if `site >= self.site_count()` or `direction >= 8`.
     pub fn neighbor(&self, site: usize, direction: usize) -> usize {
         self.neighbors[site][direction]
     }
 
+    /// # Panics
+    ///
+    /// Panics if `site >= self.site_count()`.
     pub fn neighbors(&self, site: usize) -> &[usize; 8] {
         &self.neighbors[site]
     }
 
     /// With `cells[axis] == 2`, the `-2` and `+2` second neighbours on that axis coincide.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `site >= self.site_count()`.
     pub fn second_neighbors(&self, site: usize) -> &[usize; 6] {
         &self.second_neighbors[site]
     }

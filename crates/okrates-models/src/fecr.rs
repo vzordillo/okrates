@@ -354,6 +354,9 @@ impl FeCrState {
         self.disp[self.atom_at[self.vacancy]]
     }
 
+    /// # Panics
+    ///
+    /// Panics if `site` is not smaller than the number of sites of the state.
     pub fn displacement_of_site(&self, site: usize) -> [i64; 3] {
         self.disp[self.atom_at[site]]
     }
@@ -387,6 +390,10 @@ impl FeCrState {
 }
 
 /// Single-vacancy BCC Fe–Cr KMC model parameterized by [`Energetics`] (`attempt_frequency` in s⁻¹, `temperature_k` in K).
+///
+/// # Panics
+///
+/// The state-taking methods (`rate`, `barrier` and the `Model` methods) may panic if the state was built for a lattice of a different size than this model's. Use states made by this model.
 #[derive(Clone, Debug)]
 pub struct FeCrModel<E: Energetics> {
     lattice: BccLattice,

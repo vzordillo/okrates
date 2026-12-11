@@ -42,6 +42,9 @@ impl MultiVacancyState {
         &self.displacements
     }
 
+    /// # Panics
+    ///
+    /// Panics if `id` is not smaller than the number of vacancies.
     pub fn squared_displacement(&self, id: usize, lattice_parameter: f64) -> f64 {
         let sq_sum = self.displacements[id]
             .iter()
@@ -51,6 +54,10 @@ impl MultiVacancyState {
     }
 
     /// Number of unordered 1NN vacancy–vacancy pairs.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `lattice` has fewer sites than the lattice this state was built for.
     pub fn vv_neighbor_pairs(&self, lattice: &BccLattice) -> usize {
         let mut ordered = 0;
         for &site in &self.sites {
@@ -71,6 +78,10 @@ pub struct MultiVacancyJump {
 }
 
 /// Hard-core multi-vacancy BCC model (`0.0` rate onto occupied vacancy sites).
+///
+/// # Panics
+///
+/// The `Model` methods may panic if the state was built for a lattice of a different size than this model's. Use states made by this model.
 #[derive(Clone, Debug)]
 pub struct MultiVacancyDiffusion {
     lattice: BccLattice,

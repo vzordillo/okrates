@@ -140,6 +140,10 @@ pub struct VacancyJump {
 }
 
 /// Isotropic single-vacancy BCC random walk (`D_v = r a^2`, distinct from tracer diffusivity).
+///
+/// # Panics
+///
+/// The `Model` methods may panic if the state was built for a lattice of a different size than this model's. Use states made by this model.
 #[derive(Clone, Debug)]
 pub struct VacancyDiffusion {
     lattice: BccLattice,

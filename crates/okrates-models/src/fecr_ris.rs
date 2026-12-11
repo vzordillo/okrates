@@ -650,6 +650,9 @@ impl FeCrRisState {
     pub fn active_records(&self) -> &[usize] {
         &self.active_records
     }
+    /// # Panics
+    ///
+    /// Panics if `site` is not smaller than the number of sites of the state.
     pub fn record_at(&self, site: usize) -> Option<usize> {
         match self.site_record[site] {
             NO_RECORD => None,
@@ -1133,6 +1136,10 @@ fn sink_table(lattice: &BccLattice, sink_planes: &[i64]) -> Vec<bool> {
 }
 
 /// The Fe–Cr RIS model.
+///
+/// # Panics
+///
+/// The state-taking methods (`rate`, `barrier`, `raw_barrier`, `energy_change`, `total_energy` and the `Model` methods) may panic if the state was built for a lattice of a different size than this model's. Use states made by this model.
 #[derive(Clone, Debug)]
 pub struct FeCrRis {
     model_uid: u64,
