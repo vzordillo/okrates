@@ -47,6 +47,7 @@ pub mod sensitivity;
 pub mod simulation;
 pub mod testing;
 pub mod topology;
+pub mod uncertainty;
 
 pub use catalog::{CatalogBackend, DirectCatalog, Engine, SumTreeCatalog};
 pub use checkpoint::{CheckpointError, Checkpointable, SCHEMA_VERSION};
