@@ -382,6 +382,10 @@ fn t4_exponential_relaxation_fit_recovers_synthetic_curves() {
     assert!((fit_dep.phi_rel - 0.045).abs() < 1e-10);
     assert!((fit_dep.y_inf - 0.075).abs() < 1e-12);
 
+    for f in [&fit_gb, &fit_s, &fit_dep] {
+        assert!(!f.bound_limited);
+    }
+
     assert!(fit_exponential_relaxation(&[0.1, 0.2], &[0.1, 0.2], 0.0).is_none());
     assert!(fit_exponential_relaxation(&[0.2, 0.1, 0.3], &[0.1, 0.2, 0.3], 0.0).is_none());
     assert!(fit_exponential_relaxation(&[0.0, 0.1, 0.2], &[0.1, 0.2, 0.3], 0.0).is_none());
@@ -717,4 +721,14 @@ fn t7_window_end_counters_and_single_replica_nan_se() {
     }
     let multi_sum = summarize_ris_segregation(&multi_reps).unwrap();
     assert!(multi_sum.s_cr_tot_nm.iter().all(|(_, se)| se.is_finite()));
+}
+
+#[test]
+fn t4_relaxation_fit_flags_bound_limited_linear_trend() {
+    // Linear trend that has not started to saturate (audit 2026-12-12, issue 2): the optimum
+    // sits at the upper search limit, so the plateau must be withheld, not reported as 3.11.
+    let fit = fit_exponential_relaxation(&[0.05, 0.10, 0.15], &[0.11, 0.12, 0.13], 0.10).unwrap();
+    assert!(fit.bound_limited);
+    assert!(fit.phi_rel.is_nan() && fit.y_inf.is_nan());
+    assert!(fit.r2 > 0.999 && fit.rmse.is_finite());
 }
