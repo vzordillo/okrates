@@ -293,7 +293,7 @@ wall_s=3.9977
 | `10.0% Cr` | `0.268 ± 0.008` | `0.27` | `768` (`68%` CI `730–910`) | `815` |
 | `15.0% Cr` | `0.312 ± 0.007` | `0.25` | depletion everywhere (`< 400`) | depletion everywhere (`< 400`) |
 
-At `15% Cr`, three model differences remain candidate contributors to the `+0.062 eV` migration-energy offset (and the `1.26–2.05×` D<sub>I</sub> elevation above Fig. 3): unpublished multi-Cr saddle interactions unconstrained beyond 1-Cr Fig. 2, 0 K dumbbell/saddle parameters combined with a temperature-dependent lattice `g(T)` without defect vibrational entropy, and un-annealed random initial Cr placement without equilibrium short-range order.
+At `15% Cr`, three model differences remain candidate contributors to the `+0.062 eV` migration-energy offset (and the `1.26–2.05×` D<sub>I</sub> elevation above Fig. 3): unpublished multi-Cr saddle interactions unconstrained beyond 1-Cr Fig. 2, dumbbell interaction parameters fitted at 0 K (only the four saddle interactions are refitted at run temperature) combined with a temperature-dependent lattice `g(T)` without defect vibrational entropy, and un-annealed random initial Cr placement without equilibrium short-range order.
 
 <table>
   <tr>
