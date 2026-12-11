@@ -505,3 +505,12 @@ fn export_aiida_qe_rejects_attempt_frequency_underflowing_in_thz() {
         )) if id == "subnormal_thz" && value_hz == 1.0e-315
     ));
 }
+
+#[test]
+fn sha256_hex_matches_a_known_answer() {
+    // Expected value is the output of `printf abc | sha256sum`.
+    assert_eq!(
+        sha256_hex(b"abc"),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+}
