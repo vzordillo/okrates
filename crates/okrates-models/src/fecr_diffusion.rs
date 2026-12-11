@@ -524,7 +524,10 @@ pub struct ReplicaRun {
     pub estimate: ReplicaEstimate,
     pub early_tracer_all: Option<f64>,
     pub late_tracer_all: Option<f64>,
+    /// Transitions fired by the sampler, including the one crossing event past `t_end` (computational work).
     pub fired: u64,
+    /// Physical jumps with post-jump time at or before `t_end`; excludes the crossing event.
+    pub jumps: u64,
     pub anneal_energy: Vec<f64>,
     pub final_sro_alpha1: Option<f64>,
 }
@@ -612,6 +615,7 @@ pub fn run_transport<E: Energetics + Clone + Sync>(
                 early_tracer_all,
                 late_tracer_all,
                 fired: traj.fired_steps,
+                jumps: traj.steps_in_window,
                 anneal_energy,
                 final_sro_alpha1,
             })
@@ -648,6 +652,7 @@ pub struct Summary {
     pub collective: [(f64, f64); 3],
     /// Consistent ratio-of-means `n_atoms * mean(D*_all) / mean(D_v)` and delete-1 jackknife SE.
     pub f: (f64, f64),
+    /// Mean physical jumps per replica with post-jump time at or before `t_end` (excludes the crossing event the sampler fires past `t_end`).
     pub mean_jumps: f64,
     /// Relative drift `(mean_late - mean_early) / |mean_late|` of `D*_all` (`NaN` if `< 4` samples).
     pub window_drift_ratio: f64,
@@ -708,7 +713,7 @@ pub fn summarize(runs: &[ReplicaRun], n_cr: usize, n_atoms: usize) -> Summary {
             column(&|e| e.collective[2]),
         ],
         f: jackknife_ratio_mean_se(&numerators, &denominators, n_atoms as f64),
-        mean_jumps: runs.iter().map(|r| u128::from(r.fired)).sum::<u128>() as f64
+        mean_jumps: runs.iter().map(|r| u128::from(r.jumps)).sum::<u128>() as f64
             / runs.len() as f64,
         window_drift_ratio,
     }

@@ -280,7 +280,7 @@ d_defect_se=3.121656791693e-9
 l_cr_d_over_l_fe_d=2.936104455629e-1
 l_cr_d_over_l_fe_d_se=6.602174564700e-2
 d_cr_over_d_fe=5.574301727468e0
-mean_jumps=262482.281250
+mean_jumps=262481.281250
 wall_s=3.9977
 ```
 
