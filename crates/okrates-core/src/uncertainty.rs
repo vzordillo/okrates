@@ -176,8 +176,8 @@ where
 /// First-order variance `Jᵀ Σ J` and the bias term `tr(Σ C)` with `C = Cov(Ĵ)` (E3-D2: reported
 /// side by side, not subtracted).
 ///
-/// Panics unless `sigma` and `j_cov` are `p × p` with `p = j.len()` and `sigma` is exactly
-/// symmetric.
+/// Panics unless `sigma` and `j_cov` are `p × p` with `p = j.len()` and `sigma` is symmetric
+/// to within `1e-12` of its largest absolute entry.
 pub fn first_order(j: &[f64], sigma: &[Vec<f64>], j_cov: &[Vec<f64>]) -> (f64, f64) {
     let p = j.len();
     assert!(
@@ -188,9 +188,13 @@ pub fn first_order(j: &[f64], sigma: &[Vec<f64>], j_cov: &[Vec<f64>]) -> (f64, f
         j_cov.len() == p && j_cov.iter().all(|row| row.len() == p),
         "Cov(Ĵ) must be p × p"
     );
+    let scale = sigma.iter().flatten().fold(0.0_f64, |m, v| m.max(v.abs()));
     for a in 0..p {
         for b in 0..a {
-            assert!(sigma[a][b] == sigma[b][a], "Σ must be symmetric");
+            assert!(
+                (sigma[a][b] - sigma[b][a]).abs() <= 1e-12 * scale,
+                "Σ must be symmetric"
+            );
         }
     }
     let mut quadratic = 0.0;

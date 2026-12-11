@@ -165,6 +165,16 @@ fn u4_asymmetric_sigma_is_rejected() {
 }
 
 #[test]
+fn u4_last_bit_asymmetry_is_accepted() {
+    let off = 0.1_f64;
+    let next = f64::from_bits(off.to_bits() + 1);
+    let sigma = [vec![2.0, off], vec![next, 3.0]];
+    let cov = [vec![1.0, 0.0], vec![0.0, 1.0]];
+    let (q, _) = first_order(&[1.0, 2.0], &sigma, &cov);
+    assert!((q - (2.0 + 0.4 + 12.0)).abs() < 1e-12);
+}
+
+#[test]
 fn u5_results_do_not_depend_on_thread_count() {
     let energies = normal_draws(902, 16, 0.5);
     let in_pool = |threads: usize| {
