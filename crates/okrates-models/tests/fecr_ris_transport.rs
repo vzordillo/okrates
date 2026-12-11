@@ -415,6 +415,7 @@ fn t5_jackknife_ratio_mean_se_and_edge_cases() {
                 cr_defect: l_cr_i,
             },
             fired: 100,
+            jumps: 100,
             floored_jumps: 0,
             initial_sro_alpha1: 0.0,
             final_sro_alpha1: 0.0,
@@ -613,4 +614,47 @@ fn t6_validation_and_error_guards() {
             SamplingError::MaxStepsExceeded { max_steps: 5, .. }
         ))
     ));
+}
+
+#[test]
+fn window_jumps_exclude_the_crossing_event() {
+    let model = bulk_model([6, 6, 6], 650.0);
+    let seed = 93_001;
+    let mut init_rng = KmcRng::from_seed(seed);
+    let init =
+        random_single_defect_state(&model, DefectKind::Vacancy, 10, &mut init_rng, seed).unwrap();
+    let total_rate: f64 = (0..8).map(|j| model.rate(&init, 0, j)).sum();
+    let make = || {
+        Engine::<FeCrRis, DirectCatalog<FeCrRisEvent>>::new(model.clone(), init.clone(), seed + 1)
+            .unwrap()
+    };
+
+    // Horizon far below the first waiting time: no physical jump, one fired crossing event.
+    let tiny = SampleGrid::from_origin(1e-6 / total_rate, 2).unwrap();
+    let traj = sample_ris_transport(&mut make(), &tiny, A_FE, None).unwrap();
+    assert_eq!((traj.window_jumps, traj.fired_steps), (0, 1));
+
+    // Known count: replay the same engine and count steps ending at or before t_end.
+    let t_end = 100.0 / total_rate;
+    let grid = SampleGrid::from_origin(t_end, 8).unwrap();
+    let traj = sample_ris_transport(&mut make(), &grid, A_FE, None).unwrap();
+    let mut replay = make();
+    let mut n = 0_u64;
+    loop {
+        replay.step().unwrap();
+        if replay.clock().cmp_f64(t_end).is_gt() {
+            break;
+        }
+        n += 1;
+    }
+    assert!(n > 10, "{n}");
+    assert_eq!(traj.window_jumps, n);
+    assert_eq!(traj.fired_steps, n + 1);
+
+    let config = RisTransportConfig::from_origin(t_end, 8, A_FE);
+    let runs = run_ris_transport(&model, DefectKind::Vacancy, 10, seed, 3, &config).unwrap();
+    assert!(runs.iter().all(|r| r.fired == r.jumps + 1));
+    let summary = summarize_ris_transport(&runs, DefectKind::Vacancy, 432, 10).unwrap();
+    let mean = runs.iter().map(|r| r.jumps as f64).sum::<f64>() / 3.0;
+    assert_eq!(summary.mean_jumps, mean);
 }

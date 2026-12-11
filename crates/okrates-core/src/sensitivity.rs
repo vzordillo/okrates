@@ -295,10 +295,17 @@ impl StationarySample {
 /// Steady-state sensitivity of a time-averaged observable over the window `[t0, T]`.
 ///
 /// Over replicas, `covariance_jackknife(f̄, ΔW)` gives the windowed estimator of
-/// `∂E_π[f]/∂θ`, whose bias decays with mixing between the start and `t0` (Núñez & Vlachos,
-/// *J. Chem. Phys.* **142**, 044108 (2015), eq. 6); `covariance_jackknife(f̄, W_T)` estimates
-/// `∂E[f̄]/∂θ` of the finite window itself without bias, at a higher standard error.
-/// `t0` is set by the caller.
+/// `∂E_π[f]/∂θ` (Núñez & Vlachos, *J. Chem. Phys.* **142**, 044108 (2015), eq. 6);
+/// `covariance_jackknife(f̄, W_T)` estimates `∂E[f̄]/∂θ` of the finite window itself without
+/// bias, at a higher standard error. `t0` is set by the caller.
+///
+/// The windowed estimator has two separate biases. Starting from a state that is not
+/// stationary biases it, and `t0` (burn-in) removes that. A window `T − t0` that is short
+/// compared with the relaxation time of the chain biases it as well, and a longer burn-in
+/// does not reduce this: on a two-state chain with relaxation time 1/2 a window of 0.1 gives
+/// about a tenth of the exact value at burn-in 5 and at burn-in 20 (`tests/stationary_sensitivity.rs`,
+/// S6). The window bias falls roughly as the relaxation time over the window length. Check
+/// convergence in `T − t0` independently of `t0`, and use a window of many relaxation times.
 pub struct StationarySensitivity<F> {
     pub observable: F,
     pub window_start: f64,

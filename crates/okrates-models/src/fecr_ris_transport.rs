@@ -297,7 +297,10 @@ pub struct RisObservables {
 pub struct RisSampledTrajectory {
     pub times: Vec<f64>,
     pub values: Vec<RisObservables>,
+    /// All fired transitions, including the crossing event past the final time (computational work).
     pub fired_steps: u64,
+    /// Physical jumps with post-jump time at or before the final time.
+    pub window_jumps: u64,
     pub final_displacements: RisDisplacements,
     pub initial_sro_alpha1: f64,
     pub final_sro_alpha1: f64,
@@ -318,7 +321,10 @@ pub struct RisReplicaEstimate {
 #[derive(Clone, Debug, PartialEq)]
 pub struct RisReplicaRun {
     pub estimate: RisReplicaEstimate,
+    /// All fired transitions, including the crossing event past the final time (computational work).
     pub fired: u64,
+    /// Physical jumps with post-jump time at or before the final time.
+    pub jumps: u64,
     pub floored_jumps: u64,
     pub initial_sro_alpha1: f64,
     pub final_sro_alpha1: f64,
@@ -338,6 +344,7 @@ pub struct RisTransportSummary {
     pub l_fe_d_over_l_fe_fe: (f64, f64),
     pub l_cr_d_over_l_cr_cr: (f64, f64),
     pub d_cr_over_d_fe: (f64, f64),
+    /// Mean physical jumps per replica at or before the final time (excludes the crossing event).
     pub mean_jumps: f64,
     pub mean_floored_jumps: f64,
     pub mean_initial_sro_alpha1: f64,
@@ -566,6 +573,7 @@ pub fn sample_ris_transport<C: CatalogBackend<FeCrRis>>(
         .try_reserve_exact(times.len())
         .map_err(|_| RisTransportError::SampleAllocation(times.len()))?;
     let mut fired_steps = 0_u64;
+    let mut window_jumps = 0_u64;
     let mut endpoint_disp: Option<RisDisplacements> = None;
     let mut endpoint_sro: Option<Result<f64, FeCrRisError>> = None;
     let mut endpoint_floored: Option<u64> = None;
@@ -684,6 +692,9 @@ pub fn sample_ris_transport<C: CatalogBackend<FeCrRis>>(
                     _ => return Err(RisTransportError::UnexpectedEvent),
                 }
                 fired_steps += 1;
+                if !crossed_t_end {
+                    window_jumps += 1;
+                }
             }
             Step::Absorbed => {
                 return Err(RisTransportError::Sampling(SamplingError::Absorbed {
@@ -707,6 +718,7 @@ pub fn sample_ris_transport<C: CatalogBackend<FeCrRis>>(
         times: times.to_vec(),
         values,
         fired_steps,
+        window_jumps,
         final_displacements,
         initial_sro_alpha1,
         final_sro_alpha1,
@@ -834,6 +846,7 @@ pub fn run_ris_transport(
             Ok(RisReplicaRun {
                 estimate,
                 fired: traj.fired_steps,
+                jumps: traj.window_jumps,
                 floored_jumps: traj.floored_jumps,
                 initial_sro_alpha1: traj.initial_sro_alpha1,
                 final_sro_alpha1: traj.final_sro_alpha1,
@@ -899,7 +912,7 @@ pub fn summarize_ris_transport(
     };
 
     let n = runs.len() as f64;
-    let mean_jumps = runs.iter().map(|r| r.fired as f64).sum::<f64>() / n;
+    let mean_jumps = runs.iter().map(|r| r.jumps as f64).sum::<f64>() / n;
     let mean_floored_jumps = runs.iter().map(|r| r.floored_jumps as f64).sum::<f64>() / n;
     let mean_initial_sro_alpha1 = runs.iter().map(|r| r.initial_sro_alpha1).sum::<f64>() / n;
     let mean_final_sro_alpha1 = runs.iter().map(|r| r.final_sro_alpha1).sum::<f64>() / n;

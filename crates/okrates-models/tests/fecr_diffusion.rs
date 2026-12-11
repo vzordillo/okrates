@@ -301,6 +301,7 @@ fn transport_rejects_oversized_cr_count_and_handles_extreme_displacements() {
             early_tracer_all: None,
             late_tracer_all: None,
             fired: u64::MAX,
+            jumps: u64::MAX,
             anneal_energy: Vec::new(),
             final_sro_alpha1: None,
         },
@@ -309,6 +310,7 @@ fn transport_rejects_oversized_cr_count_and_handles_extreme_displacements() {
             early_tracer_all: None,
             late_tracer_all: None,
             fired: u64::MAX,
+            jumps: u64::MAX,
             anneal_energy: Vec::new(),
             final_sro_alpha1: None,
         },
@@ -494,6 +496,7 @@ fn summarize_reports_nan_for_pure_cr_d_fe_and_paired_jackknife_tracer_ratio() {
         early_tracer_all: None,
         late_tracer_all: None,
         fired: 10,
+        jumps: 10,
         anneal_energy: Vec::new(),
         final_sro_alpha1: None,
     };
@@ -545,4 +548,41 @@ fn slope_estimators_ignore_zero_weight_samples_when_rescaling() {
         &[1.0e307, -1.0e307, -1.0e100, 1.0e100],
     );
     assert!(((l - 1.0e-55) / 1.0e-55).abs() <= 1e-12, "ols_slope={l:e}");
+}
+
+#[test]
+fn mean_jumps_counts_physical_jumps_not_the_crossing_event() {
+    use okrates_core::{StreamRole, run_ensemble};
+
+    let model = equal_energy_model();
+
+    // Horizon far below the first waiting time: no physical jump, one fired crossing event.
+    let tiny = TransportConfig::from_origin(1e-30, 2, 1.0);
+    let runs = run_transport(&model, 8, 42, 4, &tiny, 0).unwrap();
+    assert!(runs.iter().all(|r| r.jumps == 0 && r.fired == 1));
+    assert_eq!(summarize(&runs, 8, 127).mean_jumps, 0.0);
+
+    // Known count: replay each replica's streams and count steps ending at or before t_end.
+    let cfg = TransportConfig::from_origin(5.0, 4, 1.0);
+    let runs = run_transport(&model, 8, 7, 4, &cfg, 0).unwrap();
+    let expected: Vec<u64> = run_ensemble(7, 4, |ctx| {
+        let mut init_rng = ctx.rng(StreamRole::InitialState);
+        let state = model.random_state_with_rng(8, &mut init_rng).unwrap();
+        let mut sim = Simulation::with_rng(model.clone(), state, ctx.rng(StreamRole::Dynamics));
+        let mut n = 0_u64;
+        loop {
+            sim.step().unwrap();
+            if sim.clock().cmp_f64(cfg.t_end).is_gt() {
+                return n;
+            }
+            n += 1;
+        }
+    });
+    assert!(expected.iter().all(|&n| n > 10), "{expected:?}");
+    for (run, &n) in runs.iter().zip(&expected) {
+        assert_eq!(run.jumps, n);
+        assert_eq!(run.fired, n + 1);
+    }
+    let mean = expected.iter().sum::<u64>() as f64 / expected.len() as f64;
+    assert_eq!(summarize(&runs, 8, 127).mean_jumps, mean);
 }
