@@ -3,7 +3,7 @@
 //! ## BCC alloy & radiation-defect models
 //! - Lattices & vacancies: [`bcc`], [`vacancy`], [`multi_vacancy`]
 //! - Fe–Cr vacancy diffusion: [`fecr`], [`fecr_martinez`], [`tabulated`], [`fecr_anneal`],
-//!   [`fecr_diffusion`]
+//!   [`fecr_martinez_fd`], [`fecr_diffusion`]
 //! - Fe–Cr radiation-induced segregation (RIS): [`fecr_ris`], [`fecr_ris_transport`],
 //!   [`fecr_ris_segregation`]
 //!
@@ -37,6 +37,7 @@ pub mod fecr;
 pub mod fecr_anneal;
 pub mod fecr_diffusion;
 pub mod fecr_martinez;
+pub mod fecr_martinez_fd;
 pub mod fecr_ris;
 pub mod fecr_ris_segregation;
 pub mod fecr_ris_transport;
