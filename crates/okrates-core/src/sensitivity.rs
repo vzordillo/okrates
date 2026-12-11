@@ -209,6 +209,18 @@ impl<M: RateDerivatives> SensitivityRun<M> {
     where
         F: FnMut(&M::Event, f64),
     {
+        self.advance_to_with_state(horizon, |_, event, dt| on_event(event, dt))
+    }
+
+    /// As [`advance_to`](Self::advance_to), but `on_event` also receives the state after the event.
+    pub fn advance_to_with_state<F>(
+        &mut self,
+        horizon: f64,
+        mut on_event: F,
+    ) -> Result<Vec<f64>, SensitivityError<M::Error>>
+    where
+        F: FnMut(&M::State, &M::Event, f64),
+    {
         if !horizon.is_finite() {
             return Err(SensitivityError::NonFiniteHorizon(horizon));
         }
@@ -232,7 +244,7 @@ impl<M: RateDerivatives> SensitivityRun<M> {
                     for ((acc, f), d) in self.accumulated.iter_mut().zip(&*fired).zip(&*total) {
                         *acc += f - d * dt;
                     }
-                    on_event(&event, dt);
+                    on_event(self.engine.state(), &event, dt);
                 }
                 // The listing that found no events left `∂R` at zero.
                 Ok(Step::Absorbed) => break,
@@ -256,6 +268,99 @@ impl<M: RateDerivatives> SensitivityRun<M> {
             .zip(&*total)
             .map(|(acc, d)| acc - d * remaining)
             .collect())
+    }
+}
+
+/// Time average `f̄ = (1/(T − t0)) ∫_{t0}^{T} f(X(s)) ds` of one replica with its scores at `t0` and `T`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StationarySample {
+    pub mean: f64,
+    /// `W_{t0}`.
+    pub score_start: Vec<f64>,
+    /// `W_T`.
+    pub score_end: Vec<f64>,
+}
+
+impl StationarySample {
+    /// Windowed score `ΔW = W_T − W_{t0}`.
+    pub fn windowed_score(&self) -> Vec<f64> {
+        self.score_end
+            .iter()
+            .zip(&self.score_start)
+            .map(|(end, start)| end - start)
+            .collect()
+    }
+}
+
+/// Steady-state sensitivity of a time-averaged observable over the window `[t0, T]`.
+///
+/// Over replicas, `covariance_jackknife(f̄, ΔW)` gives the windowed estimator of
+/// `∂E_π[f]/∂θ`, whose bias decays with mixing between the start and `t0` (Núñez & Vlachos,
+/// *J. Chem. Phys.* **142**, 044108 (2015), eq. 6); `covariance_jackknife(f̄, W_T)` estimates
+/// `∂E[f̄]/∂θ` of the finite window itself without bias, at a higher standard error.
+/// `t0` is set by the caller.
+pub struct StationarySensitivity<F> {
+    pub observable: F,
+    pub window_start: f64,
+    pub end: f64,
+}
+
+impl<F> StationarySensitivity<F> {
+    /// Runs one replica from `state` and returns `f̄`, `W_{t0}` and `W_T`.
+    ///
+    /// Returns [`SensitivityError::HorizonBeforeClock`] with `time = t0` unless `t0 < T`,
+    /// and [`SensitivityError::NonFiniteHorizon`] if either is not finite.
+    pub fn run<M>(
+        &self,
+        model: M,
+        state: M::State,
+        rng: KmcRng,
+    ) -> Result<StationarySample, SensitivityError<M::Error>>
+    where
+        M: RateDerivatives,
+        F: Fn(&M::State) -> f64,
+    {
+        let (t0, end) = (self.window_start, self.end);
+        for horizon in [t0, end] {
+            if !horizon.is_finite() {
+                return Err(SensitivityError::NonFiniteHorizon(horizon));
+            }
+        }
+        if end <= t0 {
+            return Err(SensitivityError::HorizonBeforeClock {
+                horizon: end,
+                time: t0,
+            });
+        }
+        let mut run = SensitivityRun::new(model, state, rng).map_err(SensitivityError::Sim)?;
+        let score_start = run.advance_to(t0, |_, _| {})?;
+        let mut clock = run.clock();
+        let mut value = (self.observable)(run.state());
+        let mut crossed = false;
+        let mut integral = 0.0;
+        let score_end = run.advance_to_with_state(end, |state, _, dt| {
+            // `advance` succeeded for the same clock and `dt` inside the engine.
+            let _ = clock.advance(dt);
+            let held = if crossed {
+                dt
+            } else {
+                crossed = true;
+                (clock.time() - t0) + clock.compensation()
+            };
+            integral += value * held;
+            value = (self.observable)(state);
+        })?;
+        let tail = if crossed {
+            (end - clock.time()) - clock.compensation()
+        } else {
+            end - t0
+        };
+        integral += value * tail;
+        Ok(StationarySample {
+            mean: integral / (end - t0),
+            score_start,
+            score_end,
+        })
     }
 }
 
