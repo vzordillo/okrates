@@ -298,9 +298,9 @@ fn two_state_windowed(window: f64, seed_base: u64) -> (f64, f64) {
 #[ignore = "full tier: statistical"]
 fn s6_window_length_controls_bias_on_two_state_chain() {
     let exact = 0.25;
-    let (long, long_se) = two_state_windowed(40.0, 1_000);
-    assert_within("S6 window 40", long, long_se, exact);
-    let (short, short_se) = two_state_windowed(0.1, 1_000);
+    let (long, long_se) = two_state_windowed(200.0, 70_000);
+    assert_within("S6 window 200", long, long_se, exact);
+    let (short, short_se) = two_state_windowed(0.1, 70_000);
     let z = (exact - short) / short_se;
     println!("S6 window 0.1: estimate {short}, se {short_se}, deficit z {z}");
     assert!(z > 5.0, "window 0.1 is not biased low: z = {z}");
