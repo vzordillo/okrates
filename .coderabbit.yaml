@@ -1,0 +1,42 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: en-US
+reviews:
+  profile: quiet
+  high_level_summary: false
+  changed_files_summary: false
+  sequence_diagrams: false
+  estimate_code_review_effort: false
+  assess_linked_issues: false
+  related_issues: false
+  related_prs: false
+  suggested_labels: false
+  suggested_reviewers: false
+  in_progress_fortune: false
+  pre_merge_checks:
+    title: { mode: "off" }
+    description: { mode: "off" }
+    issue_assessment: { mode: "off" }
+  finishing_touches:
+    unit_tests: { enabled: false }
+    autofix: { enabled: false }
+    fix_ci: { enabled: false }
+    resolve_merge_conflict: { enabled: false }
+  auto_review:
+    enabled: false
+  path_filters:
+    - "!crates/*/tests/data/**"
+    - "!assets/**"
+  path_instructions:
+    - path: "**/*"
+      instructions: |
+        Report only defects that a realistic run can hit: wrong results, panics or
+        unwraps on fallible paths, and broken invariants (RNG streams, checkpoint
+        format, clock, detailed balance). Do not report style, naming, comment or
+        wording issues, optional refactors, or failures that need physically
+        absurd inputs.
+  tools:
+    clippy: { enabled: false }
+    markdownlint: { enabled: false }
+    languagetool: { enabled: false }
+chat:
+  auto_reply: false
