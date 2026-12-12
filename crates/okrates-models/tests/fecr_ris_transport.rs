@@ -567,6 +567,7 @@ fn t6_validation_and_error_guards() {
     };
     let tiny_est = estimate_ris(
         &[0.0, 1e-200],
+        0.0,
         &[zero_obs, zero_obs],
         FitMethod::WindowedOls,
     )
@@ -578,18 +579,25 @@ fn t6_validation_and_error_guards() {
     };
     let offset_est = estimate_ris(
         &[1e16, 1e16 + 2.0, 1e16 + 4.0],
+        0.0,
         &[obs_msd(0.0), obs_msd(12.0), obs_msd(24.0)],
         FitMethod::WindowedOls,
     )
     .expect("shifted OLS preserves small spacing on large-offset timestamps");
     assert!((offset_est.defect - 1.0).abs() < 1e-12);
     assert!(matches!(
-        estimate_ris(&[1.0, 1.0], &[zero_obs, zero_obs], FitMethod::WindowedOls),
+        estimate_ris(
+            &[1.0, 1.0],
+            0.0,
+            &[zero_obs, zero_obs],
+            FitMethod::WindowedOls
+        ),
         Err(RisTransportError::NonFiniteEstimate)
     ));
     assert!(matches!(
         estimate_ris(
             &[1.0, f64::NAN, 2.0],
+            0.0,
             &[zero_obs, zero_obs, zero_obs],
             FitMethod::WindowedOls,
         ),
@@ -657,4 +665,51 @@ fn window_jumps_exclude_the_crossing_event() {
     let summary = summarize_ris_transport(&runs, DefectKind::Vacancy, 432, 10).unwrap();
     let mean = runs.iter().map(|r| r.jumps as f64).sum::<f64>() / 3.0;
     assert_eq!(summary.mean_jumps, mean);
+}
+
+/// Origin-slope fits use the displacement reset time, not t = 0, as the MSD origin.
+#[test]
+fn origin_slope_uses_the_sampling_start_as_origin() {
+    let obs = |defect_msd| RisObservables {
+        defect_msd,
+        fe_fe: 0.0,
+        fe_cr: 0.0,
+        cr_cr: 0.0,
+        fe_defect: 0.0,
+        cr_defect: 0.0,
+    };
+    // MSD = 6 D (t - 10) with D = 1, sampled at t = 11 and 12.
+    let samples = [obs(6.0), obs(12.0)];
+    let est = estimate_ris(&[11.0, 12.0], 10.0, &samples, FitMethod::OriginSlope).unwrap();
+    assert!((est.defect - 1.0).abs() < 1e-12, "{}", est.defect);
+
+    // An engine advanced before sampling: the trajectory records its start time, and the fit
+    // with that origin equals the fit of the same data shifted to start at zero.
+    let model = bulk_model([6, 6, 6], 650.0);
+    let mut rng = KmcRng::from_seed(95_001);
+    let init =
+        random_single_defect_state(&model, DefectKind::Dumbbell, 20, &mut rng, 95_001).unwrap();
+    let mut engine =
+        Engine::<FeCrRis, DirectCatalog<FeCrRisEvent>>::new(model, init, 95_002).unwrap();
+    for _ in 0..50 {
+        engine.step().unwrap();
+    }
+    let t0 = engine.clock().time();
+    assert!(t0 > 0.0);
+    let span = 200.0 * t0 / 50.0;
+    let times: Vec<f64> = (1..=8).map(|k| t0 + span * k as f64 / 8.0).collect();
+    let grid = SampleGrid::explicit(times).unwrap();
+    let traj = sample_ris_transport(&mut engine, &grid, A_FE, None).unwrap();
+    assert_eq!(traj.origin_time.to_bits(), t0.to_bits());
+    let shifted: Vec<f64> = traj.times.iter().map(|t| t - t0).collect();
+    let fresh = estimate_ris(&shifted, 0.0, &traj.values, FitMethod::OriginSlope).unwrap();
+    let resumed = estimate_ris(
+        &traj.times,
+        traj.origin_time,
+        &traj.values,
+        FitMethod::OriginSlope,
+    )
+    .unwrap();
+    assert_eq!(resumed.defect.to_bits(), fresh.defect.to_bits());
+    assert!(fresh.defect > 0.0);
 }

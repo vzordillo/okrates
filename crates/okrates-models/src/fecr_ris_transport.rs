@@ -295,7 +295,10 @@ pub struct RisObservables {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct RisSampledTrajectory {
+    /// Absolute simulation times of the samples.
     pub times: Vec<f64>,
+    /// Simulation time at which the displacement accumulators were reset (the MSD origin).
+    pub origin_time: f64,
     pub values: Vec<RisObservables>,
     /// All fired transitions, including the crossing event past the final time (computational work).
     pub fired_steps: u64,
@@ -567,6 +570,7 @@ pub fn sample_ris_transport<C: CatalogBackend<FeCrRis>>(
         engine.state().floored_vacancy_jumps() + engine.state().floored_dumbbell_jumps();
     let t_end = times[times.len() - 1];
 
+    let origin_time = engine.clock().time();
     let mut disp = RisDisplacements::default();
     let mut values = Vec::new();
     values
@@ -716,6 +720,7 @@ pub fn sample_ris_transport<C: CatalogBackend<FeCrRis>>(
 
     Ok(RisSampledTrajectory {
         times: times.to_vec(),
+        origin_time,
         values,
         fired_steps,
         window_jumps,
@@ -727,8 +732,11 @@ pub fn sample_ris_transport<C: CatalogBackend<FeCrRis>>(
 }
 
 /// Estimates diffusivity and reduced Onsager coefficients from a sampled trajectory.
+/// `origin_time` is the time at which the displacements were zero
+/// ([`RisSampledTrajectory::origin_time`]); [`FitMethod::OriginSlope`] fits against `t - origin_time`.
 pub fn estimate_ris(
     times: &[f64],
+    origin_time: f64,
     samples: &[RisObservables],
     fit_method: FitMethod,
 ) -> Result<RisReplicaEstimate, RisTransportError> {
@@ -740,12 +748,12 @@ pub fn estimate_ris(
             sample_count: count,
         });
     }
-    if times.iter().any(|t| !t.is_finite()) {
+    if !origin_time.is_finite() || times.iter().any(|t| !t.is_finite()) {
         return Err(RisTransportError::NonFiniteEstimate);
     }
     let t0 = match fit_method {
         FitMethod::WindowedOls => times[0],
-        FitMethod::OriginSlope => 0.0,
+        FitMethod::OriginSlope => origin_time,
     };
     let shifted: Vec<f64> = times.iter().map(|&t| t - t0).collect();
     let t_scale = shifted.iter().map(|t| t.abs()).fold(0.0_f64, f64::max);
@@ -842,7 +850,12 @@ pub fn run_ris_transport(
                 config.lattice_parameter,
                 config.max_steps,
             )?;
-            let estimate = estimate_ris(&traj.times, &traj.values, config.fit_method)?;
+            let estimate = estimate_ris(
+                &traj.times,
+                traj.origin_time,
+                &traj.values,
+                config.fit_method,
+            )?;
             Ok(RisReplicaRun {
                 estimate,
                 fired: traj.fired_steps,
