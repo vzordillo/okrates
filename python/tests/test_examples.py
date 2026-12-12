@@ -88,3 +88,33 @@ def test_fecr_martinez_sensitivity_example_small():
     assert got == [
         row[:3] + [f"{float(row[3]):.9e}", f"{float(row[4]):.9e}"] + row[5:] for row in want
     ]
+
+
+FIRST_EXAMPLE = Path(__file__).resolve().parents[2] / "examples" / "python" / "first_simulation.py"
+
+
+def _parse(stdout):
+    return dict(line.split("=", 1) for line in stdout.splitlines())
+
+
+def test_first_simulation_example_matches_rust():
+    import okrates
+
+    py_out = subprocess.run(
+        [sys.executable, str(FIRST_EXAMPLE)], check=True, capture_output=True, text=True
+    ).stdout
+    rust_out = subprocess.run(
+        ["cargo", "run", "--locked", "-q", "-p", "okrates-models", "--example", "first_simulation"],
+        cwd=FIRST_EXAMPLE.parents[2], check=True, capture_output=True, text=True,
+    ).stdout
+    py, rust = _parse(py_out), _parse(rust_out)
+    assert len(py_out.splitlines()) == 7
+    assert py["replicas"] == "200" and py["jumps"] == "1000"
+    assert rust["replicas"] == "200" and rust["jumps"] == "1000"
+    rate = okrates.jump_rate(1e13, 0.65, 800.0)
+    assert float(py["rate"]) == rate
+    assert float(py["d_exact"]) == rate * 2.8665e-10 * 2.8665e-10
+    assert abs(float(py["z"])) < 3
+    for key in ("rate", "d_exact", "d_hat", "se", "z"):
+        assert math.isclose(float(py[key]), float(rust[key]), rel_tol=1e-12), key
+    print("bitwise equal Rust/Python:", all(float(py[k]) == float(rust[k]) for k in py))

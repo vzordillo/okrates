@@ -1150,3 +1150,25 @@ fn fecr_snapshot_bad_args() {
         assert!(stderr.starts_with("error: "), "stderr: {stderr}");
     }
 }
+
+#[test]
+fn first_simulation_output() {
+    let (code, stdout, stderr) = run(&mut example("first_simulation"));
+    assert_eq!(code, 0, "stderr: {stderr}");
+    let value = |key: &str| -> &str {
+        stdout
+            .lines()
+            .find_map(|line| line.strip_prefix(key))
+            .unwrap_or_else(|| panic!("missing {key} in {stdout}"))
+    };
+    let number = |key: &str| value(key).parse::<f64>().expect("a float");
+    assert_eq!(stdout.lines().count(), 7);
+    assert_eq!(value("replicas="), "200");
+    assert_eq!(value("jumps="), "1000");
+    let rate = okrates_models::vacancy::jump_rate(1e13, 0.65, 800.0).expect("valid parameters");
+    assert_eq!(number("rate=").to_bits(), rate.to_bits());
+    let a = 2.8665e-10_f64;
+    assert_eq!(number("d_exact=").to_bits(), (rate * a * a).to_bits());
+    assert!(number("se=") > 0.0);
+    assert!(number("z=").abs() < 3.0, "z = {}", number("z="));
+}

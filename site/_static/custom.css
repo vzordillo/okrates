@@ -1,0 +1,5 @@
+html { --pst-font-size-base: 1.05rem; }
+.bd-article { line-height: 1.75; }
+.bd-main .bd-content .bd-article-container { max-width: 52rem; }
+div.highlight, div.literal-block-wrapper pre { border-left: 4px solid var(--pst-color-primary); }
+.bd-header { border-top: 4px solid var(--pst-color-primary); }
