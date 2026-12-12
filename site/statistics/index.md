@@ -1,5 +1,18 @@
 # Statistical analysis
 
+A trajectory can contain thousands of readings and still carry very
+little information about a slow process. Start with the question you
+want the data to answer, then choose which observations to average.
+
+```{toctree}
+:maxdepth: 1
+
+replicas
+```
+
+The notebook includes the trajectories and an exact solution. You can
+start with the supplied data or [generate your own in Rust](../custom-models/birth-death.md).
+
 ## Decide what you are averaging
 
 For an observable $A$ measured in the state $x_i$ before jump $i$, compare

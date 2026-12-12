@@ -61,10 +61,10 @@ Estimate a diffusion coefficient and compare it with an exact result in Rust or 
 :::
 
 :::{grid-item-card} Develop a model
-:link: custom-models/switch
+:link: custom-models/index
 :link-type: doc
 
-Give a switch two states, measure its open time and test its transitions.
+Build a two-state switch and combine twelve of them into a binding sensor.
 :::
 
 :::{grid-item-card} Explore the engine
@@ -74,6 +74,14 @@ Give a switch two states, measure its open time and test its transitions.
 Compare event catalogs, update costs and floating-point limits.
 :::
 ::::
+
+## Try a computational experiment
+
+How much can a detector tell you in two seconds? [Simulate twelve binding
+sites](custom-models/birth-death.md) or start directly with the
+[Python notebook and sample data](statistics/replicas.md). Compare the
+observed distribution with an exact prediction and measure how repeated
+readings of the same sensor affect your error bars.
 
 ## Applications
 

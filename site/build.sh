@@ -10,6 +10,8 @@ for example in first_simulation event_selection switch; do
 done
 cargo run --locked -q --example random_walk -- 42 5 > site/_generated/walk.out
 grep -Fxq 'steps=5 time=4.358610' site/_generated/walk.out
+cargo run --locked -q --example birth_death > site/_generated/birth_death.csv
+head -n 4 site/_generated/birth_death.csv | cut -d, -f1-7 > site/_generated/birth_death.out
 python examples/python/first_simulation.py > site/_generated/python.out
 python - <<'PY'
 import math
@@ -26,7 +28,11 @@ for key in ("rate", "d_hat", "d_exact", "se", "z", "replicas", "jumps"):
 if not (rust["se"] > 0 and abs(rust["d_hat"] - rust["d_exact"]) < 3 * rust["se"]):
     raise ValueError("diffusivity outside the three-standard-error interval")
 PY
+# Keep plotting and font caches writable when the build user's home is read-only.
+export MPLCONFIGDIR="$PWD/site/_build/matplotlib"
+export XDG_CACHE_HOME="$PWD/site/_build/cache"
 python -m sphinx -E -W --keep-going -b html site site/_build/html
+cp site/_build/jupyter_execute/statistics/replicas.ipynb site/_generated/birth_death.csv site/_build/html/statistics/
 cargo doc --locked --no-deps -p okrates-core -p okrates-models -p okrates-schema --target-dir site/_build/cargo
 mkdir -p site/_build/html/rust
 cp -R site/_build/cargo/doc/. site/_build/html/rust/
