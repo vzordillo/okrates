@@ -47,3 +47,24 @@ html_sidebars = {"**": ["chapters.html"]}
 # https://cdn.jsdelivr.net/npm/mermaid@11.12.1/LICENSE (SHA-256
 # ec9fb67dcb25eccc416ed56e1aab819222c805a2a4bfe4cb19e7556bf2ffde80).
 mermaid_use_local = "mermaid/mermaid.esm.min.mjs"
+
+# MathJax is vendored, not loaded from a CDN. Sources (fetched once from jsDelivr):
+#   https://cdn.jsdelivr.net/npm/mathjax@4.1.3/tex-mml-chtml.js
+#   https://cdn.jsdelivr.net/npm/@mathjax/mathjax-newcm-font@4.1.3/chtml/woff2/*.woff2 (105 files)
+#   https://cdn.jsdelivr.net/npm/@mathjax/mathjax-newcm-font@4.1.3/chtml/dynamic/*.js (40 files)
+#   https://cdn.jsdelivr.net/npm/mathjax@4.1.3/sre/speech-worker.js and sre/mathmaps/{base,en}.json
+#   (speech and Braille worker; English only)
+# (mathjax@4 resolved to 4.1.3 on 2026-12-13.) tex-mml-chtml.js bundles the TeX input
+# (including amsmath) and the CHTML output; the font files are loaded on demand.
+# SHA-256 of `find . -type f ! -name LICENSE ! -name NOTICE | LC_ALL=C sort | xargs sha256sum | sha256sum`
+# run in _static/mathjax/:
+#   dadf7730f89b124bc70701bed28df5aa688f1e1c7119b1179974cae9a472a16d
+# MathJax is Apache-2.0; its notice is _static/mathjax/LICENSE, from
+# https://cdn.jsdelivr.net/npm/mathjax@4.1.3/LICENSE. The font package declares
+# Apache-2.0 (package.json) but ships no LICENSE or NOTICE file; _static/mathjax/fonts/LICENSE
+# is the standard Apache-2.0 text (copied from the MathJax package) covering it. The MathJax
+# package ships no NOTICE.
+# mathjax-config.js points the loader and font URLs at _static/mathjax relative to
+# each page (data-content_root); it overrides the CDN defaults inside the component.
+mathjax_path = "mathjax/tex-mml-chtml.js"
+mathjax_config_path = "mathjax-config.js"
