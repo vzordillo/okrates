@@ -135,3 +135,79 @@ fn catalog_scaling_bad_environment() {
         "STEP_BUDGET must be an integer >= 1",
     );
 }
+
+/// The example asserts its own frequencies and mean wait; the test checks
+/// that it exits cleanly and prints all four comparison lines.
+#[test]
+fn event_selection_frequencies_and_mean_wait() {
+    let (code, stdout, stderr) = run(&mut example("event_selection"));
+    assert_eq!(code, 0, "stderr: {stderr}");
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines.len(), 4, "{stdout}");
+    for (line, p) in lines[..3].iter().zip(["0.16667", "0.33333", "0.50000"]) {
+        let (measured, predicted) = line
+            .strip_prefix("frequency = ")
+            .and_then(|rest| rest.split_once("  predicted = "))
+            .unwrap_or_else(|| panic!("unexpected line: {line}"));
+        assert_eq!(predicted, p);
+        let measured: f64 = measured.parse().unwrap();
+        assert!(
+            (measured - p.parse::<f64>().unwrap()).abs() < 0.01,
+            "{line}"
+        );
+    }
+    let (measured, predicted) = lines[3]
+        .strip_prefix("mean wait = ")
+        .and_then(|rest| rest.strip_suffix(" s"))
+        .and_then(|rest| rest.split_once(" s  predicted = "))
+        .unwrap_or_else(|| panic!("unexpected line: {}", lines[3]));
+    assert_eq!(predicted, "0.16667");
+    let measured: f64 = measured.parse().unwrap();
+    assert!((measured - 1.0 / 6.0).abs() < 0.005, "{}", lines[3]);
+}
+
+#[test]
+fn switch_open_fraction() {
+    let (code, stdout, stderr) = run(&mut example("switch"));
+    assert_eq!(code, 0, "stderr: {stderr}");
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines.len(), 2, "{stdout}");
+    assert_eq!(lines[0], "open visits = 50000 of 100000");
+    let (measured, predicted) = lines[1]
+        .strip_prefix("open time fraction = ")
+        .and_then(|rest| rest.split_once("  predicted = "))
+        .unwrap_or_else(|| panic!("unexpected line: {}", lines[1]));
+    assert_eq!(predicted, "0.66667");
+    let measured: f64 = measured.parse().unwrap();
+    assert!((measured - 2.0 / 3.0).abs() < 0.01, "{}", lines[1]);
+}
+
+/// 12 sites, on = 1, off = 2: every replica starts at 0 bound sites and the
+/// ensemble mean relaxes to 12 * on / (on + off) = 4 by t = 4 (rate 3).
+#[test]
+fn birth_death_csv_relaxes_to_equilibrium() {
+    let (code, stdout, stderr) = run(&mut example("birth_death"));
+    assert_eq!(code, 0, "stderr: {stderr}");
+    let mut lines = stdout.lines();
+    let header: Vec<String> = (0..=40)
+        .map(|i| format!("{}", f64::from(i) / 10.0))
+        .collect();
+    assert_eq!(
+        lines.next(),
+        Some(format!("replica,{}", header.join(",")).as_str())
+    );
+    let rows: Vec<Vec<u32>> = lines
+        .map(|line| {
+            line.split(',')
+                .skip(1)
+                .map(|v| v.parse().unwrap())
+                .collect()
+        })
+        .collect();
+    assert_eq!(rows.len(), 4096);
+    assert!(rows.iter().all(|row| row.len() == 41 && row[0] == 0));
+    assert!(rows.iter().flatten().all(|&n| n <= 12));
+    let mean = rows.iter().map(|row| f64::from(row[40])).sum::<f64>() / rows.len() as f64;
+    // Binomial(12, 1/3): variance 8/3, standard error of the mean 0.0255.
+    assert!((mean - 4.0).abs() < 0.13, "mean at t = 4: {mean}");
+}
