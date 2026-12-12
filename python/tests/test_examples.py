@@ -63,3 +63,28 @@ def test_fecr_martinez_comparison_zero_diffusivities():
     assert len(row_zero) == 20
     assert float(row_zero[4]) == 0.0
     assert math.isnan(float(row_zero[12])) and math.isnan(float(row_zero[13]))
+
+
+SENSITIVITY_EXAMPLE = (
+    Path(__file__).resolve().parents[2] / "examples" / "python" / "fecr_martinez_sensitivity.py"
+)
+SENSITIVITY_DATA = (
+    Path(__file__).resolve().parents[2]
+    / "crates" / "okrates-models" / "tests" / "data" / "fecr_martinez_sensitivity_small.txt"
+)
+
+
+def test_fecr_martinez_sensitivity_example_small():
+    out = subprocess.run(
+        [sys.executable, str(SENSITIVITY_EXAMPLE), "909.1", "2", "4", "2e3", "1", "7", "all", "seconds"],
+        check=True, capture_output=True, text=True,
+    )
+    got = [line.split() for line in out.stdout.splitlines() if not line.startswith("#")]
+    want = [
+        line.split()
+        for line in SENSITIVITY_DATA.read_text().splitlines()
+        if line and not line.startswith("#")
+    ]
+    assert got == [
+        row[:3] + [f"{float(row[3]):.9e}", f"{float(row[4]):.9e}"] + row[5:] for row in want
+    ]
