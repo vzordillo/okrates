@@ -732,3 +732,15 @@ fn t4_relaxation_fit_flags_bound_limited_linear_trend() {
     assert!(fit.phi_rel.is_nan() && fit.y_inf.is_nan());
     assert!(fit.r2 > 0.999 && fit.rmse.is_finite());
 }
+
+#[test]
+fn t4_relaxation_fit_flags_unresolved_fast_relaxation() {
+    // Plateau already reached at the first sample: the SSE is flat for any phi_rel well below
+    // doses[0], so phi_rel is withheld while the plateau stays determined.
+    let fit =
+        fit_exponential_relaxation(&[0.05, 0.10, 0.15, 0.20], &[0.20, 0.21, 0.19, 0.20], 0.10)
+            .unwrap();
+    assert!(fit.fast_unresolved && !fit.bound_limited);
+    assert!(fit.phi_rel.is_nan());
+    assert!((fit.y_inf - 0.20).abs() < 1e-9, "{}", fit.y_inf);
+}
