@@ -1,0 +1,40 @@
+project = "okrates"
+author = "Viejay Ordillo"
+copyright = "Viejay Ordillo"
+
+extensions = [
+    "myst_nb",
+    "sphinx_design",
+    "sphinx_copybutton",
+    "sphinxcontrib.mermaid",
+]
+myst_enable_extensions = ["colon_fence", "dollarmath", "amsmath", "linkify"]
+nb_execution_mode = "off"
+
+exclude_patterns = ["_build", ".venv", "requirements.txt", "build.sh"]
+html_theme = "pydata_sphinx_theme"
+html_static_path = ["_static"]
+html_css_files = ["custom.css"]
+html_title = "okrates"
+html_theme_options = {
+    "navigation_with_keys": False,
+    "show_toc_level": 2,
+    "secondary_sidebar_items": ["page-toc"],
+    "icon_links": [
+        {
+            "name": "GitHub",
+            "url": "https://github.com/vzordillo/okrates",
+            "icon": "fa-brands fa-github",
+        }
+    ],
+}
+html_sidebars = {"**": ["sidebar-nav-bs"]}
+
+# Mermaid is vendored, not loaded from a CDN. Source: mermaid 11.12.1,
+# https://cdn.jsdelivr.net/npm/mermaid@11.12.1/dist/mermaid.esm.min.mjs and every
+# chunk it imports (74 files under _static/mermaid/, fetched once).
+# SHA-256 of mermaid.esm.min.mjs:
+#   0075d22b58e8bb013848f1fa2ab0da72c9af9ad1d0be11989d3fbb87047384c8
+# SHA-256 of `find . -type f | LC_ALL=C sort | xargs sha256sum` run in _static/mermaid/:
+#   0edb6435ea37aa38a134dd2e2989c5f50a14f2961f12a37c5f0f379f893e39d5
+mermaid_use_local = "mermaid/mermaid.esm.min.mjs"
