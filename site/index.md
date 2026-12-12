@@ -1,94 +1,105 @@
 # okrates
 
+:::{div} book-intro
 **A modular framework for kinetic Monte Carlo simulation**
 
-okrates is a general-purpose framework for simulating continuous-time stochastic systems governed by discrete transitions. Built in Rust with typed Python bindings, it provides extensible simulation components, efficient event selection, reproducible execution and statistical analysis within a unified computational framework.
-
-::::{grid} 1 2 2 2
-:gutter: 3
-
-:::{grid-item-card} Get started
-:link: getting-started/index
-:link-type: doc
-
-Install okrates and run a first simulation.
+How long does a system stay in one state, and what happens next?
+Use okrates to simulate discrete transitions in continuous time, from a
+single molecular switch to a network of interacting particles. Build
+models in Rust or run selected simulations through typed Python bindings.
 :::
 
-:::{grid-item-card} Learn the fundamentals
-:link: fundamentals/index
-:link-type: doc
-
-The kinetic Monte Carlo method, independent of any language.
+:::{div} book-links
+[Get started](getting-started/index.md)
+[Learn the fundamentals](fundamentals/index.md)
+[Build a model](custom-models/index.md)
+[API reference](reference/index.md)
 :::
 
-:::{grid-item-card} Build a model
-:link: custom-models/index
+## From rates to a trajectory
+
+List the events allowed in the current state and give each a rate.
+The engine chooses an event, advances the clock by a random waiting time
+and applies the change. Repeat to obtain a **trajectory**, a record of
+states and the times at which they changed.
+
+```{raw} html
+:file: selection.html
+```
+
+Try doubling all three rates. Which probabilities change? What happens to
+the mean wait? [Derive both predictions and test them](fundamentals/event-selection.md).
+
+## Run a five-step walk
+
+With [Rust installed](getting-started/index.md), run this command from the
+repository root. The walker starts at site 0 on a ring and can hop either way.
+
+```bash
+cargo run --locked -q --example random_walk -- 42 5
+```
+
+```{literalinclude} _generated/walk.out
+:language: text
+```
+
+The walker visits site 1 three times. The **second** visit starts at
+2.071264 and ends at 3.343817. The last visit starts just as recording
+ends, so we don't know its duration. This distinction matters when
+[estimating time averages](statistics/index.md).
+
+## Choose a path
+
+::::{grid} 1 1 3 3
+:gutter: 2
+
+:::{grid-item-card} Run an experiment
+:link: getting-started/first-simulation
 :link-type: doc
 
-Implement your own states, events and rates.
+Estimate a diffusion coefficient and compare it with an exact result in Rust or Python.
 :::
 
-:::{grid-item-card} API reference
-:link: reference/index
+:::{grid-item-card} Develop a model
+:link: custom-models/switch
 :link-type: doc
 
-Rust and Python interfaces, schemas and notation.
+Give a switch two states, measure its open time and test its transitions.
+:::
+
+:::{grid-item-card} Explore the engine
+:link: algorithms/index
+:link-type: doc
+
+Compare event catalogs, update costs and floating-point limits.
 :::
 ::::
 
-```{mermaid}
-flowchart LR
-    A["Model<br/>(states, events, rates)"] --> B["Event catalog"]
-    B --> C["BKL step<br/>(select, wait, apply)"]
-    C --> D["Observables and samples"]
-    D --> E["Analysis"]
-```
+## Applications
 
-## Minimal example
+::::{grid} 1 1 2 2
+:gutter: 2
 
-::::{tab-set}
-:sync-group: lang
+:::{grid-item-card} Enzyme kinetics
+:link: examples/index
+:link-type: doc
+:img-top: ../assets/reaction-network-mm.svg
 
-:::{tab-item} Rust
-:sync: rust
-
-```rust
-// placeholder: replaced in phase 2b
-```
+Track substrate consumption and check two conservation laws.
 :::
 
-:::{tab-item} Python
-:sync: python
+:::{grid-item-card} Fe–Cr alloy kinetics
+:link: applications/fecr
+:link-type: doc
+:img-top: ../assets/fecr-ris-segregation.svg
 
-```python
-# placeholder: replaced in phase 2b
-```
+Follow migrating defects from bulk transport to a grain boundary.
 :::
 ::::
 
-## Same example, further down
-
-Switching the language above switches this tab set too.
-
-::::{tab-set}
-:sync-group: lang
-
-:::{tab-item} Rust
-:sync: rust
-
-```rust
-// placeholder: replaced in phase 2b
-```
-:::
-
-:::{tab-item} Python
-:sync: python
-
-```python
-# placeholder: replaced in phase 2b
-```
-:::
-::::
+Find [more worked examples](examples/index.md) or use the
+[validation guide](validation/index.md) to distinguish numerical checks
+from comparisons with experiment.
 
 ```{toctree}
 :hidden:
@@ -98,9 +109,9 @@ fundamentals/index
 working-with-okrates/index
 custom-models/index
 statistics/index
+algorithms/index
 examples/index
 applications/index
-algorithms/index
 validation/index
 reference/index
 ```

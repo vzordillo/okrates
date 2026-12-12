@@ -4,12 +4,17 @@ copyright = "Viejay Ordillo"
 
 extensions = [
     "myst_nb",
+    "sphinx.ext.autodoc",
     "sphinx_design",
     "sphinx_copybutton",
     "sphinxcontrib.mermaid",
 ]
 myst_enable_extensions = ["colon_fence", "dollarmath", "amsmath", "linkify"]
-nb_execution_mode = "off"
+nb_execution_mode = "force"
+nb_execution_raise_on_error = True
+autodoc_typehints = "signature"
+templates_path = ["_templates"]
+html_js_files = [("selection.js", {"defer": "defer"})]
 
 exclude_patterns = ["_build", ".venv", "requirements.txt", "build.sh"]
 html_theme = "pydata_sphinx_theme"
@@ -18,6 +23,7 @@ html_css_files = ["custom.css"]
 html_title = "okrates"
 html_theme_options = {
     "navigation_with_keys": False,
+    "navbar_center": [],
     "show_toc_level": 2,
     "secondary_sidebar_items": ["page-toc"],
     "icon_links": [
@@ -28,7 +34,7 @@ html_theme_options = {
         }
     ],
 }
-html_sidebars = {"**": ["sidebar-nav-bs"]}
+html_sidebars = {"**": ["chapters.html"]}
 
 # Mermaid is vendored, not loaded from a CDN. Source: mermaid 11.12.1,
 # https://cdn.jsdelivr.net/npm/mermaid@11.12.1/dist/mermaid.esm.min.mjs and every

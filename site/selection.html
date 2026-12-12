@@ -1,0 +1,25 @@
+<section class="selection" aria-label="Event selection experiment" hidden>
+  <header><strong>Three competing events</strong><button type="button">Reset</button></header>
+  <div class="experiment">
+    <div>
+      <strong>Rates per second</strong>
+      <label>A <input type="range" min="0" max="6" value="1" aria-label="Rate A"><output></output></label>
+      <label>B <input type="range" min="0" max="6" value="2" aria-label="Rate B"><output></output></label>
+      <label>C <input type="range" min="0" max="6" value="3" aria-label="Rate C"><output></output></label>
+      <div class="intervals" aria-hidden="true"><span></span><span></span><span></span><i></i></div>
+      <label>Draw <input type="range" min="0" max="99" value="40" aria-label="Selection draw in hundredths"><output></output></label>
+    </div>
+    <div>
+      <strong>Probability of still waiting</strong>
+      <svg viewBox="0 0 300 146" aria-hidden="true">
+        <path d="M32 12H288 M32 65H288 M32 118H288" stroke="currentColor" opacity=".25"/>
+        <g fill="currentColor" font-size="13">
+          <text x="4" y="16">1.0</text><text x="4" y="69">0.5</text><text x="16" y="122">0</text>
+          <text x="28" y="138">0</text><text x="146" y="138">0.5</text><text x="265" y="138">1 s</text>
+        </g>
+        <polyline fill="none" stroke="currentColor" stroke-width="3"/>
+      </svg>
+      <div class="summary" aria-live="polite"></div>
+    </div>
+  </div>
+</section>

@@ -3,3 +3,40 @@ html { --pst-font-size-base: 1.05rem; }
 .bd-main .bd-content .bd-article-container { max-width: 52rem; }
 div.highlight, div.literal-block-wrapper pre { border-left: 4px solid var(--pst-color-primary); }
 .bd-header { border-top: 4px solid var(--pst-color-primary); }
+.chapters ul { list-style: none; padding: 0; }
+.chapters ul ul { padding-left: 1rem; font-size: .91em; }
+.chapters a { display: block; padding: .32rem 0; text-decoration: none; color: var(--pst-color-text-base); }
+.chapters a.current, .chapters a:hover { color: var(--pst-color-primary); text-decoration: underline; }
+.chapters > ul { counter-reset: chapter; }
+.chapters > ul > li > a::before {
+  counter-increment: chapter;
+  content: counter(chapter, decimal-leading-zero);
+  margin-right: .6rem;
+  font-size: .8em;
+  color: var(--pst-color-primary);
+}
+.book-intro strong { font: 600 1.5rem/1.25 Georgia, serif; }
+.book-links p { display: flex; flex-wrap: wrap; gap: .5rem 1rem; font-weight: 600; }
+.selection {
+  padding: 1rem;
+  border: 1px solid var(--pst-color-border);
+  border-radius: .8rem;
+  background: var(--pst-color-surface);
+  font-size: .9rem;
+  font-variant-numeric: tabular-nums;
+  margin: 1rem 0;
+}
+.selection header { display: flex; justify-content: space-between; align-items: center; margin-bottom: .8rem; font-size: 1.1rem; }
+.selection button { border: 1px solid currentColor; background: transparent; border-radius: .35rem; font-size: .85rem; padding: .1rem .7rem; color: var(--pst-color-primary); }
+.experiment { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: 1.5rem; }
+.selection label { display: flex; gap: .6rem; align-items: center; margin: .45rem 0; }
+.selection input { flex: 1; min-width: 0; accent-color: var(--pst-color-primary); cursor: pointer; }
+.selection output { width: 6rem; text-align: right; }
+.selection svg { width: 100%; display: block; color: var(--pst-color-primary); }
+.intervals { display: flex; position: relative; margin: .85rem 0; background: var(--pst-color-border); }
+.intervals span { color: white; text-align: center; font-weight: 700; line-height: 2rem; height: 2rem; overflow: hidden; }
+.intervals span:nth-child(1) { background: #006859; }
+.intervals span:nth-child(2) { background: #4355aa; }
+.intervals span:nth-child(3) { background: #a6411b; }
+.intervals i { position: absolute; inset-block: -.25rem; width: 2px; background: black; outline: 1px solid white; }
+.summary { font-weight: 600; }

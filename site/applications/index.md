@@ -1,17 +1,14 @@
 # Scientific applications
 
-Applications of okrates; for now Fe–Cr alloy kinetics.
-
-Planned chapters:
-
-- Physical model and parameterization (planned)
-- Thermal ageing (planned)
-- Vacancy-mediated diffusion (planned)
-- Interstitial migration (planned)
-- Onsager transport (planned)
-- Radiation-induced segregation (planned)
-- Literature comparisons (planned)
+A scientific study connects several simulations through a shared physical
+question. Here the question is whether the mobilities of point defects
+can explain enrichment or depletion at a sink. The lattice geometry,
+event catalogs and estimators also work in [other systems](../examples/index.md).
+The energetics, irradiation conditions and literature comparisons belong
+to this particular study.
 
 ```{toctree}
-:hidden:
+:maxdepth: 1
+
+fecr
 ```
