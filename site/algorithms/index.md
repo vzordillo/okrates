@@ -1,19 +1,55 @@
 # Algorithms and performance
 
-How event selection works and how fast it is.
+## Where the responsibilities lie
 
-Planned chapters:
+The engine operates on events and rates. Reusable components supply
+graph topology, lattice geometry, hopping rules or reaction stoichiometry.
+An application chooses physical parameters, initial conditions, measurement
+windows and a reference experiment. A useful test of reuse is whether the
+same component still makes sense after replacing the physical system.
 
-- Architecture (planned)
-- Direct selection (planned)
-- Sum-tree selection (planned)
-- Incremental catalog maintenance (planned)
-- Complexity (planned)
-- Compensated summation and precision (planned)
-- Parallel execution (planned)
-- Benchmarks (planned)
-- Choosing a strategy (planned)
-
-```{toctree}
-:hidden:
+```{mermaid}
+flowchart TD
+    A["Model: state, events and rates"] --> B["Event catalog"]
+    B --> C["Choose event and waiting time"]
+    C --> D["Apply transition"]
+    D --> A
+    D --> E["Sampling and observables"]
 ```
+
+## Choosing a catalog
+
+| Catalog | Work per step | Good starting point |
+|---|---|---|
+| `DirectCatalog` | Enumerate and scan $M$ events in $O(M)$ | Small systems or global rate changes |
+| `SumTreeCatalog` | Descend in $O(\log M)$ and refresh $k$ leaves in $O(k\log M)$ | Many stable slots with local changes |
+
+These costs exclude model-specific rate evaluation and the work of
+finding affected slots. Build the tree once, with one leaf per slot.
+Each internal node stores the sum of its children. Descend left if the
+target lies below the left sum. Otherwise subtract that sum and descend
+right. After a change, recompute affected ancestors from their children.
+Test [incremental updates](../custom-models/index.md) against a fresh catalog.
+
+## Precision and reproducibility
+
+In binary64, adding 1 to $2^{54}$ rounds back to $2^{54}$. In a direct
+scan, event order can therefore erase a small interval. A tree may group
+rare events before combining them with a large sibling, but placement
+still matters. Two correct implementations need not produce identical
+paths when rounding changes a boundary. The compensated clock retains
+low-order time increments separately. It cannot recover a lost event.
+
+## Measure before optimizing
+
+```bash
+cargo run --release --locked --example catalog_scaling
+cargo run --release --locked --example application_benchmark
+```
+
+The first isolates selection costs. The second includes model work.
+Record compiler, hardware, thread count and event density. Sweep the
+number of replicas and Rayon threads at fixed total work. A single
+trajectory has sequential dependencies, while independent replicas
+can run concurrently. Compare steps per second **and** simulated time
+per wall-clock second when the total escape rate changes.

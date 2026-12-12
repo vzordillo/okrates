@@ -5,6 +5,8 @@
 [![python](https://github.com/vzordillo/okrates/actions/workflows/python.yml/badge.svg?branch=main)](https://github.com/vzordillo/okrates/actions/workflows/python.yml)
 [![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
+[Documentation](site/index.md) · [Build the book locally](site/reference/index.md#build-this-book) · [Implement a custom model](site/custom-models/switch.md)
+
 ## About this repository
 
 `okrates` is a residence-time (rejection-free) kinetic Monte Carlo (kMC) framework written in Rust, with typed Python bindings.
