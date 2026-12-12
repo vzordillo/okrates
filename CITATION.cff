@@ -1,6 +1,6 @@
 cff-version: 1.2.0
 message: "If you use okrates in your research, please cite the version you used."
-title: "okrates: A Modular and Trait-Based Kinetic Monte Carlo Framework in Rust"
+title: "okrates: A Modular and Extensible Kinetic Monte Carlo Framework for Continuous-Time Stochastic Simulation"
 type: software
 authors:
   - family-names: Ordillo
@@ -9,14 +9,20 @@ version: 0.1.0
 license: MIT
 repository-code: "https://github.com/vzordillo/okrates"
 abstract: >-
-  okrates is a residence-time (rejection-free) kinetic Monte Carlo framework
-  written in Rust, with typed Python bindings. Models supply states, transitions
-  and rates through traits; the engine performs transactional BKL steps with
-  interchangeable event catalogs, reproducible random streams, checkpoints,
-  ensemble runs, and parameter sensitivities and uncertainty propagation.
-  Included models cover vacancy and self-interstitial diffusion and
-  radiation-induced segregation in Fe-Cr alloys, reaction networks, ionic
-  lattice hopping and surface lattice-gas catalysis.
+  okrates is a modular, high-performance kinetic Monte Carlo (kMC) framework
+  written in Rust with typed Python bindings. It provides a general-purpose
+  infrastructure for simulating the continuous-time stochastic evolution of
+  systems governed by discrete, rate-dependent transitions.
+
+  Its trait-based architecture separates physical models, state representations,
+  transition mechanisms, rate calculations, and numerical algorithms, allowing
+  new models to be developed independently of the underlying simulation engine.
+
+  The framework emphasizes numerical accuracy, computational efficiency,
+  extensibility, and scientific reproducibility. It integrates rejection-free
+  event selection, incremental rate updates, parallel replica execution,
+  deterministic checkpointing, statistical analysis, sensitivity analysis, and
+  uncertainty propagation within a unified computational framework.
 keywords:
   - kinetic Monte Carlo
   - residence-time algorithm
