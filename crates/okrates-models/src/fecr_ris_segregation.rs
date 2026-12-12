@@ -1306,7 +1306,7 @@ pub fn summarize_ris_segregation(
 /// Fitted exponential relaxation `y(phi) = y_inf + (y0 - y_inf) * exp(-phi / phi_rel)`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RelaxationFit {
-    /// Relaxation dose; NaN when `bound_limited`.
+    /// Relaxation dose; NaN when `bound_limited` or `fast_unresolved`.
     pub phi_rel: f64,
     /// Plateau value; NaN when `bound_limited`.
     pub y_inf: f64,
@@ -1317,6 +1317,10 @@ pub struct RelaxationFit {
     /// in the linear regime, so the relaxation dose and plateau are not determined and are
     /// withheld (NaN). `rmse` and `r2` describe the in-window fit and remain valid.
     pub bound_limited: bool,
+    /// The optimum lies below the first sampled dose (or at the lower search limit): the
+    /// relaxation is complete before the first sample, so the relaxation dose is not resolved
+    /// and is withheld (NaN). `y_inf` is kept, as every sample lies on the plateau.
+    pub fast_unresolved: bool,
 }
 
 fn eval_relaxation_sse(doses: &[f64], values: &[f64], y0: f64, phi_rel: f64) -> Option<(f64, f64)> {
@@ -1353,7 +1357,8 @@ fn eval_relaxation_sse(doses: &[f64], values: &[f64], y0: f64, phi_rel: f64) -> 
 ///
 /// Uses a closed-form optimal `y_inf(phi_rel)` evaluated on a log-spaced coarse grid across
 /// `[1e-4 * doses[0], 100 * doses.last()]` followed by golden-section refinement. If the optimum sits at the upper limit, the result has
-/// `bound_limited = true` and `phi_rel`/`y_inf` are NaN. Returns `None`
+/// `bound_limited = true` and `phi_rel`/`y_inf` are NaN; if it lies below `doses[0]` or at the lower
+/// limit, the result has `fast_unresolved = true` and `phi_rel` is NaN. Returns `None`
 /// if `doses.len() < 3`, inputs are non-finite or non-increasing, or values have zero variance.
 pub fn fit_exponential_relaxation(doses: &[f64], values: &[f64], y0: f64) -> Option<RelaxationFit> {
     let n = doses.len();
@@ -1443,12 +1448,18 @@ pub fn fit_exponential_relaxation(doses: &[f64], values: &[f64], y0: f64) -> Opt
 
     // Golden-section converges to the bracket end when the optimum is at the limit.
     let bound_limited = u_max - u_opt < 1.0e-6;
+    let fast_unresolved = !bound_limited && (u_opt - u_min < 1.0e-6 || phi_rel < doses[0]);
     Some(RelaxationFit {
-        phi_rel: if bound_limited { f64::NAN } else { phi_rel },
+        phi_rel: if bound_limited || fast_unresolved {
+            f64::NAN
+        } else {
+            phi_rel
+        },
         y_inf: if bound_limited { f64::NAN } else { y_inf },
         y0,
         rmse,
         r2,
         bound_limited,
+        fast_unresolved,
     })
 }
