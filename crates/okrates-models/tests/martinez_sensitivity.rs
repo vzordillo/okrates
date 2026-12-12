@@ -244,6 +244,37 @@ fn paired_jackknife_hand_case() {
     );
 }
 
+/// Non-positive or non-finite means, over all replicas or a delete-1 subset, give NaN value and SE.
+#[test]
+fn paired_jackknife_rejects_invalid_means() {
+    let one = [1.0, 1.0];
+    let invalid = |fd: okrates_models::fecr_martinez_fd::Fd| fd.value.is_nan() && fd.se.is_nan();
+    // Negative mean over all replicas.
+    assert!(invalid(paired_fd_ln_ratio(
+        &[-1.0, -1.0],
+        &one,
+        &one,
+        &one,
+        0.5
+    )));
+    // Zero denominator (infinite ratio).
+    assert!(invalid(paired_fd_ln_ratio(
+        &one,
+        &[0.0, 0.0],
+        &one,
+        &one,
+        0.5
+    )));
+    // Positive full mean (sum 2) but the subset without replica 0 has mean -1.
+    assert!(invalid(paired_fd_ln_ratio(
+        &[3.0, -1.0],
+        &one,
+        &one,
+        &one,
+        0.5
+    )));
+}
+
 /// Pure-Fe setup for F1 and F2: 8 replicas, 2e3 jumps, no anneal (nothing to anneal).
 fn pure_fe_config(horizon: Horizon) -> FdConfig {
     let mut config = FdConfig::r0008(T_K, 0, 8, 2e3, 11);

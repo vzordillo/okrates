@@ -176,8 +176,9 @@ pub struct Fd {
 
 /// `[ln(Σnum₊/Σden₊) − ln(Σnum₋/Σden₋)] / (2δ)` with the delete-1 jackknife SE over replicas,
 /// where replica `r` of the + and − runs is deleted together. Ratio of means, so for `den = 1`
-/// it is the plain mean. Returns NaN if the inputs differ in length, hold fewer than two
-/// replicas, or a mean is not positive.
+/// it is the plain mean. Returns NaN (value and SE) if the inputs differ in length, hold fewer
+/// than two replicas, or any of the four means, over all replicas or over any delete-1 subset,
+/// is not positive and finite.
 pub fn paired_fd_ln_ratio(
     num_plus: &[f64],
     den_plus: &[f64],
@@ -195,18 +196,28 @@ pub fn paired_fd_ln_ratio(
     }
     let sum = |x: &[f64]| x.iter().sum::<f64>();
     let totals = [sum(num_plus), sum(den_plus), sum(num_minus), sum(den_minus)];
+    let valid = |t: &[f64; 4]| {
+        t.iter().all(|x| x.is_finite() && *x > 0.0)
+            && [t[0] / t[1], t[2] / t[3]]
+                .iter()
+                .all(|x| x.is_finite() && *x > 0.0)
+    };
     let fd = |t: [f64; 4]| ((t[0] / t[1]).ln() - (t[2] / t[3]).ln()) / (2.0 * delta);
-    let value = fd(totals);
-    let loo: Vec<f64> = (0..n)
+    let subsets: Vec<[f64; 4]> = (0..n)
         .map(|r| {
-            fd([
+            [
                 totals[0] - num_plus[r],
                 totals[1] - den_plus[r],
                 totals[2] - num_minus[r],
                 totals[3] - den_minus[r],
-            ])
+            ]
         })
         .collect();
+    if !valid(&totals) || !subsets.iter().all(valid) {
+        return nan;
+    }
+    let value = fd(totals);
+    let loo: Vec<f64> = subsets.into_iter().map(fd).collect();
     let mean = sum(&loo) / n as f64;
     let spread: f64 = loo.iter().map(|x| (x - mean).powi(2)).sum();
     Fd {
