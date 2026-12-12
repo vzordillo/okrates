@@ -3,23 +3,37 @@
   <div class="experiment">
     <div>
       <strong>Rates per second</strong>
-      <label>A <input type="range" min="0" max="6" value="1" aria-label="Rate A"><output></output></label>
-      <label>B <input type="range" min="0" max="6" value="2" aria-label="Rate B"><output></output></label>
-      <label>C <input type="range" min="0" max="6" value="3" aria-label="Rate C"><output></output></label>
-      <div class="intervals" aria-hidden="true"><span></span><span></span><span></span><i></i></div>
+      <label><span class="bar1"></span>A <input type="range" min="0" max="6" value="1" aria-label="Rate A"><output></output></label>
+      <label><span class="bar2"></span>B <input type="range" min="0" max="6" value="2" aria-label="Rate B"><output></output></label>
+      <label><span class="bar3"></span>C <input type="range" min="0" max="6" value="3" aria-label="Rate C"><output></output></label>
+      <div class="intervals" aria-hidden="true"><span class="bar1"></span><span class="bar2"></span><span class="bar3"></span><i></i></div>
+      <div class="ticks"><span>0</span>cumulative rate / R<span>1</span></div>
       <label>Draw <input type="range" min="0" max="99" value="40" aria-label="Selection draw in hundredths"><output></output></label>
     </div>
     <div>
       <strong>Probability of still waiting</strong>
-      <svg viewBox="0 0 300 146" aria-hidden="true">
-        <path d="M32 12H288 M32 65H288 M32 118H288" stroke="currentColor" opacity=".25"/>
-        <g fill="currentColor" font-size="13">
-          <text x="4" y="16">1.0</text><text x="4" y="69">0.5</text><text x="16" y="122">0</text>
-          <text x="28" y="138">0</text><text x="146" y="138">0.5</text><text x="265" y="138">1 s</text>
+      <svg viewBox="0 -10 305 168" aria-hidden="true">
+        <path class="ok-muted" fill="none" stroke-width="1" vector-effect="non-scaling-stroke"
+              d="M32 12V118H288 M28 12H32 M28 65H32 M28 118H32 M32 118V122 M160 118V122 M288 118V122"/>
+        <text class="ok-label" x="2" y="3">S(t)</text>
+        <text class="ok-label" x="160" y="153" text-anchor="middle">t [s]</text>
+        <g text-anchor="end">
+          <text class="ok-num" x="24" y="16">1</text>
+          <text class="ok-num" x="24" y="69">0.5</text>
+          <text class="ok-num" x="24" y="122">0</text>
         </g>
-        <polyline fill="none" stroke="currentColor" stroke-width="3"/>
+        <g text-anchor="middle">
+          <text class="ok-num" x="32" y="135">0</text>
+          <text class="ok-num" x="160" y="135">0.5</text>
+          <text class="ok-num" x="288" y="135">1</text>
+        </g>
+        <polyline class="ok-d1" fill="none" stroke-width="2"/>
+        <g class="mean-wait">
+          <line class="ok-d2" y1="12" y2="118" stroke-dasharray="4 3"/>
+          <text class="ok-num" y="6" text-anchor="middle">1/R</text>
+        </g>
       </svg>
-      <div class="summary" aria-live="polite"></div>
     </div>
   </div>
+  <div class="summary" aria-live="polite"></div>
 </section>
