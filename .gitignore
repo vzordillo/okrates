@@ -10,3 +10,4 @@ python/okrates/*.so
 /docs/
 /site/.venv/
 /site/_build/
+/site/_generated/
