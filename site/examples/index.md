@@ -30,7 +30,17 @@ Look for `conservation = verified`. Every reaction preserves $N_E+N_{ES}=20$
 and $N_S+N_{ES}+N_P=80$. This check would catch a missing product increment,
 but would miss an incorrect binding rate.
 
-![Enzyme reaction network populations over time](../../assets/reaction-network-mm.svg)
+```{raw} html
+<figure class="ok-figure" aria-label="Enzyme reaction network populations over time">
+```
+
+```{raw} html
+:file: ../_generated/assets/reaction-network-mm.svg
+```
+
+```{raw} html
+</figure>
+```
 
 ## Ion transport with site exclusion
 
@@ -47,7 +57,17 @@ Expect about $1.6\times10^{-9}$ m²/s. Increase `--ions` to 64.
 Occupied destinations now block moves and the tracer and collective
 coefficients can differ. Exclusion alone omits long-range electrostatics.
 
-![Transport versus ion occupancy on the FCC lattice](../../assets/ionic-diffusion-fcc.svg)
+```{raw} html
+<figure class="ok-figure" aria-label="Transport versus ion occupancy on the FCC lattice">
+```
+
+```{raw} html
+:file: ../_generated/assets/ionic-diffusion-fcc.svg
+```
+
+```{raw} html
+</figure>
+```
 
 ## Surface reactions
 
@@ -64,4 +84,14 @@ CO, O and vacant fractions sum to one. The archived run gives roughly
 7.8 products per site per second. This average includes initial adsorption.
 Increase the measurement time to assess the transient.
 
-![Surface coverages and CO₂ turnover](../../assets/surface-catalysis-co.svg)
+```{raw} html
+<figure class="ok-figure" aria-label="Surface coverages and CO₂ turnover">
+```
+
+```{raw} html
+:file: ../_generated/assets/surface-catalysis-co.svg
+```
+
+```{raw} html
+</figure>
+```

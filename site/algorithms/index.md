@@ -8,13 +8,18 @@ An application chooses physical parameters, initial conditions, measurement
 windows and a reference experiment. A useful test of reuse is whether the
 same component still makes sense after replacing the physical system.
 
-```{mermaid}
-flowchart TD
-    A["Model: state, events and rates"] --> B["Event catalog"]
-    B --> C["Choose event and waiting time"]
-    C --> D["Apply transition"]
-    D --> A
-    D --> E["Sampling and observables"]
+```{raw} html
+<figure class="ok-figure">
+```
+
+```{raw} html
+:file: ../_generated/step-loop.svg
+```
+
+```{raw} html
+<figcaption>One kinetic Monte Carlo step. u and v are independent uniform draws;
+if no event can fire (R = 0) the trajectory is absorbed. Observers read the state
+after each applied transition. Schematic.</figcaption></figure>
 ```
 
 ## Choosing a catalog
@@ -30,6 +35,21 @@ Each internal node stores the sum of its children. Descend left if the
 target lies below the left sum. Otherwise subtract that sum and descend
 right. After a change, recompute affected ancestors from their children.
 Test [incremental updates](../custom-models/index.md) against a fresh catalog.
+
+```{raw} html
+<figure class="ok-figure">
+```
+
+```{raw} html
+:file: ../_generated/sum-tree.svg
+```
+
+```{raw} html
+<figcaption>Selection in a sum tree over eight rates with R = 20 and v = 0.55, so
+the target is T = vR = 11. The highlighted path ends at the same leaf a linear scan
+of cumulative rates finds (i = 5). Worked example; the numbers are computed by
+site/figures/diagrams.py.</figcaption></figure>
+```
 
 ## Precision and reproducibility
 

@@ -1,0 +1,28 @@
+font.family: sans-serif
+font.sans-serif: Source Sans 3, DejaVu Sans
+font.size: 9.5
+text.color: 1b1d21
+axes.labelcolor: 1b1d21
+axes.edgecolor: 1b1d21
+axes.linewidth: 0.8
+axes.spines.top: False
+axes.spines.right: False
+axes.grid: False
+axes.prop_cycle: cycler('color', ['0072B2', 'D55E00', '009E73', 'CC79A7'])
+xtick.color: 1b1d21
+ytick.color: 1b1d21
+xtick.direction: out
+ytick.direction: out
+xtick.major.size: 3
+ytick.major.size: 3
+xtick.major.width: 0.8
+ytick.major.width: 0.8
+lines.linewidth: 1.5
+lines.markersize: 4
+legend.frameon: False
+legend.fontsize: 9
+figure.facecolor: white
+axes.facecolor: white
+savefig.facecolor: white
+svg.fonttype: none
+figure.dpi: 110

@@ -1,0 +1,28 @@
+SHA-256  URL (including upstream CSS used for fonts.css)
+
+@fontsource-variable/source-serif-4@5.3.2
+18aabf190848725e2576eefb5c29ba06aac1029d02132252a7f312eac2e50cf3  https://cdn.jsdelivr.net/npm/@fontsource-variable/source-serif-4@5.3.2/LICENSE
+34d4dd9d100a6806a93b0ebaa06386f0cf7d3ce42fec5e30d88b1d8ffe7c0a5b  https://cdn.jsdelivr.net/npm/@fontsource-variable/source-serif-4@5.3.2/opsz.css
+267ca3f33ea3f2c101a0f0f1ddb26883974b14fe7c9943dfc622b777a4a8128c  https://cdn.jsdelivr.net/npm/@fontsource-variable/source-serif-4@5.3.2/opsz-italic.css
+2078240cee94e627d0e180d56d74a11b2a1d387bbd61a9b7269f0a43df756896  https://cdn.jsdelivr.net/npm/@fontsource-variable/source-serif-4@5.3.2/files/source-serif-4-latin-ext-opsz-italic.woff2
+155f6e701097cc269cf8d5d7ac86795f263f1afbeb47c14d1d747108c9335389  https://cdn.jsdelivr.net/npm/@fontsource-variable/source-serif-4@5.3.2/files/source-serif-4-latin-ext-opsz-normal.woff2
+96e6393209728ab93c334ae739af8a040cd2006c82e8614d6465a8084db88f89  https://cdn.jsdelivr.net/npm/@fontsource-variable/source-serif-4@5.3.2/files/source-serif-4-latin-opsz-italic.woff2
+f2ea9c12d2fe9bd3a9589b02ad2c0909da88f30938c91adc838c4f4098f9f9e0  https://cdn.jsdelivr.net/npm/@fontsource-variable/source-serif-4@5.3.2/files/source-serif-4-latin-opsz-normal.woff2
+
+@fontsource-variable/source-sans-3@5.3.2
+18aabf190848725e2576eefb5c29ba06aac1029d02132252a7f312eac2e50cf3  https://cdn.jsdelivr.net/npm/@fontsource-variable/source-sans-3@5.3.2/LICENSE
+c45a11fd4cd673a724faf6293aaf45b6d0ee0f51840632610caf8fa2abc10259  https://cdn.jsdelivr.net/npm/@fontsource-variable/source-sans-3@5.3.2/wght.css
+e9126d44cee0c0dff53cc9f052c4c4d28bdafdd40277fab62b7ef50f54f9c25d  https://cdn.jsdelivr.net/npm/@fontsource-variable/source-sans-3@5.3.2/wght-italic.css
+6fe10a66ec416f77a26309b645471d032ad8175063bb605b886e9b7e57efaaa8  https://cdn.jsdelivr.net/npm/@fontsource-variable/source-sans-3@5.3.2/files/source-sans-3-latin-ext-wght-italic.woff2
+a85a7459bdb3cdc1136751e151a506bae653fc29ada3ca86237477df6f1b59e6  https://cdn.jsdelivr.net/npm/@fontsource-variable/source-sans-3@5.3.2/files/source-sans-3-latin-ext-wght-normal.woff2
+5fbc14d56cea35e60596c72ca969b349443c6a536f74e11748eed8b3a396e61d  https://cdn.jsdelivr.net/npm/@fontsource-variable/source-sans-3@5.3.2/files/source-sans-3-latin-wght-italic.woff2
+19143dca075972bc84e3fd9eab7416dd40cc565dccb2435a044bdfabe060c7d5  https://cdn.jsdelivr.net/npm/@fontsource-variable/source-sans-3@5.3.2/files/source-sans-3-latin-wght-normal.woff2
+
+@fontsource-variable/source-code-pro@5.3.2
+18aabf190848725e2576eefb5c29ba06aac1029d02132252a7f312eac2e50cf3  https://cdn.jsdelivr.net/npm/@fontsource-variable/source-code-pro@5.3.2/LICENSE
+4142281125d947fafa3a84ebc8c3c18071bb4c25d79cf421e24d30c279793857  https://cdn.jsdelivr.net/npm/@fontsource-variable/source-code-pro@5.3.2/wght.css
+68ff394587f759370e537402d77809ae68ca13fa9b35bdf8836beb64baaf8463  https://cdn.jsdelivr.net/npm/@fontsource-variable/source-code-pro@5.3.2/wght-italic.css
+da6214a7b9f9eca88a7ae3b7b6fec00db41741774d8a38e6a899bd8e85968411  https://cdn.jsdelivr.net/npm/@fontsource-variable/source-code-pro@5.3.2/files/source-code-pro-latin-ext-wght-italic.woff2
+ab316ee7e4a28a149fe9f74a3e9173c3d14a11bb7d4df898dd2fe10da7b7fe24  https://cdn.jsdelivr.net/npm/@fontsource-variable/source-code-pro@5.3.2/files/source-code-pro-latin-ext-wght-normal.woff2
+97f01332aeda642a2f298030203dd4dd72802c0288ab2705d33daf691278e563  https://cdn.jsdelivr.net/npm/@fontsource-variable/source-code-pro@5.3.2/files/source-code-pro-latin-wght-italic.woff2
+8b774aaa5137a38ef40f4ac9d36db9a5eee152b2f66589dfdc82ff007fc87135  https://cdn.jsdelivr.net/npm/@fontsource-variable/source-code-pro@5.3.2/files/source-code-pro-latin-wght-normal.woff2

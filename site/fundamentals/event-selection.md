@@ -40,6 +40,18 @@ The draw controls only the event, so moving it leaves the curve unchanged.
 :file: ../selection.html
 ```
 
+```{raw} html
+<noscript><figure class="ok-figure">
+```
+
+```{raw} html
+:file: ../_generated/selection-static.svg
+```
+
+```{raw} html
+<figcaption>Default state of the experiment. Enable JavaScript to vary the rates.</figcaption></figure></noscript>
+```
+
 Double all three rates. Each interval keeps its width, but the curve now
 reaches $1/e$ at $1/12$ second. Set all rates to zero to see absorption.
 

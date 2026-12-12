@@ -3,6 +3,7 @@ for (const panel of document.querySelectorAll(".selection")) {
   const outputs = panel.querySelectorAll("output");
   const bars = panel.querySelectorAll(".intervals span");
   const marker = panel.querySelector(".intervals i");
+  const mean = panel.querySelector(".mean-wait");
 
   function update() {
     const [a, b, c, draw] = inputs.map(input => input.valueAsNumber);
@@ -14,18 +15,20 @@ for (const panel of document.querySelectorAll(".selection")) {
       // Compare integers to keep exact interval boundaries right-open.
       if (!selected && draw * total < 100 * cumulative) selected = "ABC"[i];
       const pct = total ? 100 * rate / total : 0;
-      outputs[i].textContent = total ? `${rate} · ${pct.toFixed(1)}%` : rate;
+      outputs[i].textContent = total ? `${rate} s⁻¹ · ${pct.toFixed(1)} %` : "0 s⁻¹";
       bars[i].style.width = pct + "%";
       bars[i].textContent = rate ? "ABC"[i] : "";
     });
     marker.hidden = !total;
     marker.style.left = draw + "%";
-    outputs[3].textContent = (draw / 100).toFixed(2);
+    outputs[3].textContent = `v = ${(draw / 100).toFixed(2)}`;
     const points = Array.from({length: 129}, (_, i) =>
       `${32 + 2 * i},${118 - 106 * Math.exp(-total * i / 128)}`);
     panel.querySelector("polyline").setAttribute("points", points.join(" "));
+    mean.style.display = total ? "" : "none";
+    if (total) mean.setAttribute("transform", `translate(${32 + 256 / total} 0)`);
     panel.querySelector(".summary").textContent = total
-      ? `Event ${selected} · Total ${total} s⁻¹ · Mean wait ${(1 / total).toFixed(3)} s`
+      ? `Selected: ${selected} · R = ${total} s⁻¹ · mean wait 1/R = ${(1 / total).toFixed(3)} s`
       : "Absorbed · No event can fire. The wait is infinite.";
   }
 

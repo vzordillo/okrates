@@ -1,65 +1,256 @@
-html { --pst-font-size-base: 1.05rem; }
-.bd-article { line-height: 1.75; }
-.bd-main .bd-content .bd-article-container { max-width: 52rem; }
-div.highlight, div.literal-block-wrapper pre { border-left: 4px solid var(--pst-color-primary); }
-.bd-header { border-top: 4px solid var(--pst-color-primary); }
-.chapters ul { list-style: none; padding: 0; }
-.chapters ul ul { padding-left: 1rem; font-size: .91em; }
-.chapters a { display: block; padding: .32rem 0; text-decoration: none; color: var(--pst-color-text-base); }
-.chapters a.current, .chapters a:hover { color: var(--pst-color-primary); text-decoration: underline; }
+/* okrates documentation design system. Tokens and rules follow the design
+   specification (Phase 0); fonts are served from _static/fonts (SIL OFL 1.1). */
+@import url("fonts/fonts.css");
+
+/* ---- Tokens ------------------------------------------------------------ */
+html {
+  --ok-serif: "Source Serif 4", Georgia, serif;
+  --ok-sans: "Source Sans 3", system-ui, sans-serif;
+  --ok-mono: "Source Code Pro", ui-monospace, monospace;
+  --ok-measure: 42rem;
+  --ok-wide: 52rem;
+  --pst-font-size-base: 1.0625rem;
+  --pst-font-family-base: var(--ok-serif);
+  --pst-font-family-heading: var(--ok-serif);
+  --pst-font-family-monospace: var(--ok-mono);
+  --pst-font-weight-heading: 600;
+}
+html[data-theme="light"] {
+  --ok-bg: #ffffff; --ok-ink: #1b1d21; --ok-muted: #5b6270; --ok-rule: #dadde2;
+  --ok-surface: #f5f6f7; --ok-link: #1d5a86;
+  --ok-bar1: #0072b2; --ok-bar2: #b34f00; --ok-bar3: #007a5a;
+  --ok-d1: #0072b2; --ok-d2: #d55e00; --ok-d3: #009e73; --ok-d4: #cc79a7; --ok-dneutral: #6b7280;
+}
+html[data-theme="dark"] {
+  --ok-bg: #15171a; --ok-ink: #e4e6e9; --ok-muted: #a0a7b2; --ok-rule: #30343b;
+  --ok-surface: #1c1f23; --ok-link: #8cbbe0;
+  --ok-bar1: #0072b2; --ok-bar2: #b34f00; --ok-bar3: #007a5a;
+  --ok-d1: #56b4e9; --ok-d2: #e69f00; --ok-d3: #3fc79b; --ok-d4: #e0a3c6; --ok-dneutral: #8b93a0;
+}
+html[data-theme] {
+  --pst-color-background: var(--ok-bg);
+  --pst-color-on-background: var(--ok-bg);
+  --pst-color-surface: var(--ok-surface);
+  --pst-color-on-surface: var(--ok-ink);
+  --pst-color-text-base: var(--ok-ink);
+  --pst-color-text-muted: var(--ok-muted);
+  --pst-color-border: var(--ok-rule);
+  --pst-color-primary: var(--ok-link);
+  --pst-color-secondary: var(--ok-link);
+  --pst-color-link: var(--ok-link);
+  --pst-color-link-hover: var(--ok-ink);
+  --pst-color-inline-code: var(--ok-ink);
+  --pst-color-inline-code-links: var(--ok-link);
+  --pst-color-shadow: transparent;
+}
+
+/* ---- Text -------------------------------------------------------------- */
+.bd-article { line-height: 1.6; font-variant-numeric: lining-nums; }
+.bd-main .bd-content .bd-article-container { max-width: var(--ok-wide); }
+.bd-article > section > p, .bd-article > section > ul, .bd-article > section > ol,
+.bd-article section section > p, .bd-article li { max-width: var(--ok-measure); }
+.bd-article h1, .bd-article h2 { font-family: var(--ok-serif); font-weight: 600; letter-spacing: 0; }
+.bd-article h1 { font-size: 2rem; line-height: 1.2; margin: 0 0 1.5rem; }
+.bd-article h2 { font-size: 1.45rem; line-height: 1.3; margin: 3rem 0 .75rem; }
+.bd-article h3 { font: 600 1.1rem/1.35 var(--ok-sans); margin: 2rem 0 .5rem; }
+.bd-article h4 { font: 600 .95rem/1.35 var(--ok-sans); letter-spacing: .04em; font-variant: small-caps; }
+.bd-article p { margin: 0 0 1rem; }
+a { text-underline-offset: .15em; text-decoration-thickness: 1px; }
+:focus-visible { outline: 2px solid var(--ok-link); outline-offset: 2px; }
+
+/* Inline math must not open up the line. */
+.bd-article mjx-container:not([display="true"]) { line-height: 0; }
+.bd-article mjx-container[display="true"] { overflow-x: auto; overflow-y: hidden; max-width: 100%; }
+
+/* ---- Interface (sans) ---------------------------------------------------- */
+.bd-header, .bd-sidebar-primary, .bd-sidebar-secondary, .bd-breadcrumbs, .prev-next-area,
+.bd-footer, .bd-footer-article, figcaption, .caption, table, .selection, .sd-btn, button {
+  font-family: var(--ok-sans);
+}
+.bd-header { border-top: 0; box-shadow: none; border-bottom: 1px solid var(--ok-rule); }
+.bd-header .navbar-brand { font: 600 1.25rem var(--ok-serif); color: var(--ok-ink); }
+
+/* Book outline: part numbers muted; only the current part expands (template). */
+.chapters { font-size: .9rem; }
+.chapters .bd-links__title { font: 600 .75rem var(--ok-sans); letter-spacing: .06em; text-transform: uppercase; color: var(--ok-muted); }
+.chapters ul { list-style: none; padding: 0; margin: 0; }
+.chapters a { display: block; padding: .3rem 0 .3rem .5rem; text-decoration: none; color: var(--ok-ink); }
+.chapters a:hover { text-decoration: underline; }
 .chapters > ul { counter-reset: chapter; }
 .chapters > ul > li > a::before {
   counter-increment: chapter;
   content: counter(chapter, decimal-leading-zero);
-  margin-right: .6rem;
-  font-size: .8em;
-  color: var(--pst-color-primary);
+  display: inline-block; width: 1.6rem;
+  color: var(--ok-muted); font-variant-numeric: tabular-nums; font-size: .85em;
 }
-.book-intro strong { font: 600 1.5rem/1.25 Georgia, serif; }
-.book-links p { display: flex; flex-wrap: wrap; gap: .5rem 1rem; font-weight: 600; }
-.selection {
-  padding: 1rem;
-  border: 1px solid var(--pst-color-border);
-  border-radius: .8rem;
-  background: var(--pst-color-surface);
-  font-size: .9rem;
-  font-variant-numeric: tabular-nums;
-  margin: 1rem 0;
-}
-.selection header { display: flex; justify-content: space-between; align-items: center; margin-bottom: .8rem; font-size: 1.1rem; }
-.selection button { border: 1px solid currentColor; background: transparent; border-radius: .35rem; font-size: .85rem; padding: .1rem .7rem; color: var(--pst-color-primary); }
-.experiment { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: 1.5rem; }
-.selection label { display: flex; gap: .6rem; align-items: center; margin: .45rem 0; }
-.selection input { flex: 1; min-width: 0; accent-color: var(--pst-color-primary); cursor: pointer; }
-.selection output { width: 6rem; text-align: right; }
-.selection svg { width: 100%; display: block; color: var(--pst-color-primary); }
-.intervals { display: flex; position: relative; margin: .85rem 0; background: var(--pst-color-border); }
-.intervals span { color: white; text-align: center; font-weight: 700; line-height: 2rem; height: 2rem; overflow: hidden; }
-.intervals span:nth-child(1) { background: #006859; }
-.intervals span:nth-child(2) { background: #4355aa; }
-.intervals span:nth-child(3) { background: #a6411b; }
-.intervals i { position: absolute; inset-block: -.25rem; width: 2px; background: black; outline: 1px solid white; }
-.summary { font-weight: 600; }
+.chapters ul ul { margin-left: 2.1rem; border-left: 1px solid var(--ok-rule); font-size: .95em; }
+.chapters ul ul a { padding-left: .75rem; color: var(--ok-muted); }
+.chapters a.current { font-weight: 600; color: var(--ok-ink); box-shadow: inset 2px 0 var(--ok-ink); background: none; }
+.bd-sidebar-secondary { font-size: .85rem; }
 
-/* Keep the current chapter visible in the book outline. */
-.chapters .toctree-l2 { border-left: 1px solid var(--pst-color-border); }
-.chapters .toctree-l2 a { padding-left: .75rem; }
-.chapters a.current {
-  background: var(--pst-color-surface);
-  box-shadow: inset 3px 0 var(--pst-color-primary);
-  font-weight: 600;
-  text-decoration: none;
+/* ---- Code and output ----------------------------------------------------- */
+div.highlight, div.literal-block-wrapper pre, .bd-article pre {
+  border: 0; border-left: 0; border-radius: 0; box-shadow: none;
 }
-.chapters > ul > li > a { padding-left: .5rem; }
-.bd-article h1 { font-size: clamp(2rem, 4vw, 2.65rem); line-height: 1.17; }
-.bd-article h2 { font-size: clamp(1.5rem, 3vw, 1.9rem); line-height: 1.25; }
-.bd-article .experiment-files {
-  display: flex;
-  flex-wrap: wrap;
-  gap: .5rem 1.25rem;
-  padding: .75rem 0;
-  border-block: 1px solid var(--pst-color-border);
-  font-weight: 600;
+.bd-article div.highlight { background: var(--ok-surface); border-top: 1px solid var(--ok-rule); }
+.bd-article div.highlight pre {
+  overflow-x: auto; font-size: .86em; line-height: 1.5; padding: .75rem 1rem;
+  background:
+    linear-gradient(to left, var(--ok-surface) 50%, transparent) right / 2rem 100% no-repeat local,
+    linear-gradient(to left, color-mix(in srgb, var(--ok-ink) 15%, var(--ok-surface)), transparent) right / 1rem 100% no-repeat scroll;
 }
+.bd-article div.highlight-text {
+  background: var(--ok-surface); border-top: 1px dashed var(--ok-rule);
+  font-variant-numeric: tabular-nums lining-nums;
+}
+.bd-article div.highlight-text::before {
+  content: "Output"; display: block; padding: .5rem 1rem 0;
+  font: 600 .7rem var(--ok-sans); letter-spacing: .06em; text-transform: uppercase; color: var(--ok-muted);
+}
+.bd-article div.highlight-text > div.highlight { border-top: 0; margin-top: 0; }
+.bd-article div[class*="highlight-"]:has(+ div.highlight-text),
+.bd-article div[class*="highlight-"]:has(+ div.highlight-text) > div.highlight,
+.bd-article div[class*="highlight-"]:has(+ div.highlight-text) pre { margin-bottom: 0; }
+.bd-article div[class*="highlight-"] + div.highlight-text { margin-top: 0; }
+.bd-article div.cell { border: 0; box-shadow: none; }
+.bd-article div.cell div.cell_input { border: 0; border-left: 0; background: none; }
+.bd-article div.cell_output { border-left: 0; }
+.bd-article .cell_output .output, .bd-article .cell_output pre { font-variant-numeric: tabular-nums; }
 .bd-article .cell_output img { display: block; margin: 1rem auto; }
-.bd-article .cell_output .output { font-variant-numeric: tabular-nums; }
+.bd-article code.literal { background: var(--ok-surface); border: 0; padding: .05em .25em; border-radius: 2px; font-size: .88em; }
+
+/* ---- Tables (booktabs) ---------------------------------------------------- */
+.bd-article table { border-collapse: collapse; font-variant-numeric: tabular-nums; border-top: 1.5px solid var(--ok-ink); border-bottom: 1.5px solid var(--ok-ink); }
+.bd-article table th, .bd-article table td { border: 0; padding: .35rem .75rem; background: none; }
+.bd-article table thead tr {
+  background: none !important; border-bottom: 1px solid var(--ok-ink) !important;
+}
+
+/* ---- Admonitions ---------------------------------------------------------- */
+.bd-article .admonition { border: 0; border-left: 2px solid var(--ok-rule); border-radius: 0; box-shadow: none; background: none; padding: 0 0 0 1rem; }
+.bd-article .admonition > .admonition-title { background: none; font: 600 .95rem var(--ok-sans); padding: 0; margin-bottom: .25rem; }
+.bd-article .admonition > .admonition-title::after { content: none; }
+
+/* ---- Pages specific to the book (rewritten in Phase 1) --------------------- */
+.book-links p { display: flex; flex-wrap: wrap; gap: .5rem 1rem; font: 600 .95rem var(--ok-sans); }
+.bd-article .experiment-files {
+  display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; padding: .75rem 0;
+  border-block: 1px solid var(--ok-rule); font: 600 .95rem var(--ok-sans);
+}
+
+/* ---- Figures -------------------------------------------------------------- */
+svg .ok-ink:is(line, path, polyline) { stroke: var(--ok-ink); }
+svg text.ok-ink { fill: var(--ok-ink); }
+svg .ok-muted:is(line, path, polyline) { stroke: var(--ok-muted); }
+svg text.ok-muted { fill: var(--ok-muted); }
+svg .ok-rule:is(line, path, polyline) { stroke: var(--ok-rule); }
+svg text.ok-rule { fill: var(--ok-rule); }
+svg .ok-d1:is(line, path, polyline) { stroke: var(--ok-d1); }
+svg text.ok-d1 { fill: var(--ok-d1); }
+svg .ok-d2:is(line, path, polyline) { stroke: var(--ok-d2); }
+svg text.ok-d2 { fill: var(--ok-d2); }
+svg .ok-d3:is(line, path, polyline) { stroke: var(--ok-d3); }
+svg text.ok-d3 { fill: var(--ok-d3); }
+svg rect.ok-d1 { fill: var(--ok-bar1); }
+svg rect.ok-d2 { fill: var(--ok-bar2); }
+svg rect.ok-d3 { fill: var(--ok-bar3); }
+svg text.ok-label { font: 400 13px var(--ok-sans); fill: var(--ok-ink); }
+svg text.ok-num { font: 400 11px var(--ok-sans); font-variant-numeric: tabular-nums; fill: var(--ok-muted); }
+svg text.ok-barlabel { font: 600 13px var(--ok-sans); fill: #fff; }
+figure.ok-figure { margin: 1.5rem 0; max-width: var(--ok-wide); }
+figure.ok-figure figcaption { font: .875rem/1.45 var(--ok-sans); color: var(--ok-muted); margin-top: .5rem; }
+
+/* ---- Event-selection experiment ------------------------------------------- */
+.selection {
+  padding: 1rem 0; margin: 1.5rem 0; border-block: 1px solid var(--ok-rule);
+  font: .9rem/1.4 var(--ok-sans); font-variant-numeric: tabular-nums lining-nums;
+}
+.selection header { display: flex; justify-content: space-between; align-items: center; margin-bottom: .75rem; }
+.selection header strong { font: 600 1rem var(--ok-sans); }
+.selection button {
+  border: 1px solid var(--ok-rule); background: transparent; border-radius: 2px;
+  font: .85rem var(--ok-sans); padding: .25rem .75rem; color: var(--ok-ink);
+}
+.selection :focus-visible { outline: 2px solid var(--ok-link); }
+.experiment { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: 1.5rem; }
+.selection label { display: flex; gap: .5rem; align-items: center; margin: .5rem 0; }
+.selection label span { width: .7rem; height: .7rem; }
+.selection input { flex: 1; min-width: 0; accent-color: var(--ok-ink); cursor: pointer; }
+.selection output { width: 7.5rem; text-align: right; }
+.selection svg { width: 100%; display: block; }
+.intervals { display: flex; position: relative; margin: 1rem 0 .5rem; background: var(--ok-rule); }
+.intervals span { color: #fff; text-align: center; font-weight: 600; line-height: 1.75rem; height: 1.75rem; overflow: hidden; }
+.intervals span:not(:empty) ~ span:not(:empty) { border-left: 1px solid var(--ok-bg); }
+.selection .bar1 { background: var(--ok-bar1); }
+.selection .bar2 { background: var(--ok-bar2); }
+.selection .bar3 { background: var(--ok-bar3); }
+.intervals i { position: absolute; inset-block: -.3rem; width: 2px; transform: translateX(-50%); background: var(--ok-ink); outline: 1px solid var(--ok-bg); }
+.selection .ticks { display: flex; justify-content: space-between; color: var(--ok-muted); }
+.selection .summary { margin-top: .75rem; font-weight: 400; }
+
+/* ---- Theme overrides found in the Phase 0 render review ---- */
+.bd-header .navbar-brand, .bd-header .navbar-brand .title { font-family: var(--ok-serif); font-weight: 600; color: var(--ok-ink); }
+nav.chapters a.current, nav.chapters li.current > a, .chapters .current > a {
+  color: var(--ok-ink); font-weight: 600; background: none; box-shadow: inset 2px 0 var(--ok-ink);
+}
+nav.chapters li > a:hover, nav.chapters a.reference:hover { color: var(--ok-ink); background: none; box-shadow: none; }
+.bd-article table thead, .bd-article table thead th, .bd-article table tbody tr,
+.bd-article table tbody tr:nth-child(odd), .bd-article table tbody tr:nth-child(even) { background: none; }
+
+/* ---- Phase 1 render review ---- */
+svg text.ok-muted { font: 400 12px var(--ok-sans); fill: var(--ok-muted); stroke: none; }
+figure.ok-figure figcaption { text-align: left; max-width: var(--ok-measure); }
+/* Keep figure text legible on narrow screens: scroll instead of shrinking below 560px. */
+figure.ok-figure { overflow-x: auto; }
+figure.ok-figure > svg { min-width: 560px; }
+.bd-article table td, .bd-article table th { padding: .4rem .75rem; vertical-align: top; }
+.bd-article table td p { margin: 0; }
+
+/* ---- Phase 2: raster/SVG images drawn for a white page ---- */
+/* Figures from assets/ and Matplotlib carry their own white background.
+   In dark mode they sit on a white plate instead of being recoloured. */
+.bd-article img { max-width: 100%; height: auto; }
+html[data-theme="dark"] .bd-article .cell_output img,
+html[data-theme="dark"] .bd-article img[src$=".svg"],
+html[data-theme="dark"] .bd-article img[src$=".png"] { background: #fff; padding: .5rem; }
+svg .ok-d1:is(circle) { fill: none; }
+svg rect.ok-d1.ok-selected, svg circle.ok-d1.ok-selected { fill: var(--ok-bar1); }
+svg marker .ok-ink, svg path.ok-arrow { fill: var(--ok-ink); stroke: none; }
+svg rect.ok-ink, svg rect.ok-muted, svg rect.ok-rule { fill: none; }
+svg :is(rect,circle,line,path,polyline).ok-rule { stroke: var(--ok-rule); }
+svg :is(rect,circle,line,path,polyline).ok-ink { stroke: var(--ok-ink); }
+svg :is(rect,circle,line,path,polyline).ok-muted { stroke: var(--ok-muted); }
+svg :is(rect,circle,line,path,polyline).ok-d1 { stroke: var(--ok-d1); }
+svg circle.ok-rule, svg circle.ok-ink { fill: none; }
+/* Images keep their own colours in dark mode: no dimming, white plate. */
+html[data-theme="dark"] img:not(.only-dark,.dark-light) { filter: none; }
+html[data-theme="dark"] .bd-content div.cell_output img { background-color: #fff; border-radius: 0; }
+html[data-theme="dark"] .bd-content img { border-radius: 0; }
+/* Notebook text output reads like other program output. */
+.bd-article div.cell_output .output.stream, .bd-article div.cell_output .output.text_plain {
+  background: var(--ok-surface); border-top: 1px dashed var(--ok-rule); margin-top: 0;
+}
+.bd-article div.cell_output .output.stream::before, .bd-article div.cell_output .output.text_plain::before {
+  content: "Output"; display: block; padding: .5rem 1rem 0;
+  font: 600 .7rem var(--ok-sans); letter-spacing: .06em; text-transform: uppercase; color: var(--ok-muted);
+}
+
+/* ---- Phase 3: narrow screens ---- */
+.bd-article code.literal { overflow-wrap: anywhere; }
+.bd-article code.literal span.pre { white-space: pre-wrap; }
+.bd-article dl dt.sig { white-space: normal; overflow-wrap: anywhere; font-size: .9em; }
+.bd-article dl dt.sig span.pre { white-space: pre-wrap; }
+.ok-noscript { font: .875rem/1.45 var(--ok-sans); color: var(--ok-muted); border-left: 2px solid var(--ok-rule); padding-left: .75rem; }
+/* Scroll cue on figures that scroll below 560 px: shadow at the edge that still has content. */
+figure.ok-figure {
+  background:
+    linear-gradient(to right, var(--ok-bg) 30%, transparent) left / 2rem 100% no-repeat local,
+    linear-gradient(to left, var(--ok-bg) 30%, transparent) right / 2rem 100% no-repeat local,
+    radial-gradient(farthest-side at 0 50%, var(--ok-rule), transparent) left / .75rem 100% no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, var(--ok-rule), transparent) right / .75rem 100% no-repeat scroll;
+}
+/* Every focusable element shows the same focus ring; the theme removes some. */
+:is(a, button, input, select, textarea, summary, pre, [tabindex]):focus-visible {
+  outline: 2px solid var(--ok-link) !important; outline-offset: 2px; box-shadow: none;
+}
+.headerlink:focus-visible { visibility: visible; opacity: 1; }

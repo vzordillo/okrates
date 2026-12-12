@@ -36,6 +36,10 @@ occupied counts. The column headings give physical times in seconds.
 from pathlib import Path
 import numpy as np
 import matplotlib.pyplot as plt
+style = Path("../figures/okrates.mplstyle")  # documentation figure style
+if style.exists():
+    plt.style.use(style.resolve())
+%config InlineBackend.figure_formats = ["svg"]
 
 path = Path("birth_death.csv")
 if not path.exists():
@@ -94,14 +98,13 @@ mystnb:
 ---
 
 fig, ax = plt.subplots(figsize=(6.2, 3.5), layout="constrained")
-ax.plot(times, counts[0], "o", ms=5, color="#70849c", label="One run")
-ax.plot(times, expected, color="#172d49", lw=2, label="Exact mean")
-ax.plot(times[::2], mean[::2], "o", mfc="white", mec="#007565",
+ax.plot(times, counts[0], "o", ms=4, color="#6b7280", label="One run")
+ax.plot(times, expected, color="#D55E00", lw=1.2, linestyle="--", label="Exact mean")
+ax.plot(times[::2], mean[::2], "o", mfc="white", mec="#0072B2",
         label="Mean of 4,096 runs")
-ax.axvspan(2, 4, color="#007565", alpha=0.08)
-ax.set(xlabel="Time (s)", ylabel="Occupied sites", xlim=(-0.03, 4.03))
-ax.spines[["right", "top"]].set_visible(False)
-ax.legend(frameon=False, ncols=3, fontsize=9, loc="upper center")
+ax.axvspan(2, 4, color="#6b7280", alpha=0.10)
+ax.set(xlabel="time t [s]", ylabel="occupied sites n", xlim=(-0.03, 4.03))
+ax.legend(ncols=3, loc="upper center")
 ax.set_ylim(-0.4, max(7, counts[0].max() + 2))
 plt.show()
 ```
@@ -142,11 +145,10 @@ mystnb:
 ---
 
 fig, ax = plt.subplots(figsize=(6.2, 3.4), layout="constrained")
-ax.bar(n, observed, width=0.7, color="#007565", label="Simulated")
-ax.plot(n, prob, "o", color="#b24214", markeredgecolor="white", label="Exact")
-ax.set(xlabel="Occupied sites at 4 s", ylabel="Probability", xticks=n)
-ax.spines[["right", "top"]].set_visible(False)
-ax.legend(frameon=False)
+ax.bar(n, observed, width=0.7, color="#0072B2", label="Simulated")
+ax.plot(n, prob, "o", color="#D55E00", markeredgecolor="white", label="Exact")
+ax.set(xlabel="occupied sites n at t = 4 s", ylabel="probability", xticks=n)
+ax.legend()
 plt.show()
 ```
 

@@ -10,6 +10,9 @@ for example in first_simulation event_selection switch; do
 done
 cargo run --locked -q --example random_walk -- 42 5 > site/_generated/walk.out
 grep -Fxq 'steps=5 time=4.358610' site/_generated/walk.out
+python site/figures/trajectory.py site/_generated/walk.out > site/_generated/trajectory.svg && python site/figures/selection_static.py > site/_generated/selection-static.svg
+python site/figures/diagrams.py site/_generated
+python site/figures/restyle_assets.py assets site/_generated/assets
 cargo run --locked -q --example birth_death > site/_generated/birth_death.csv
 head -n 4 site/_generated/birth_death.csv | cut -d, -f1-7 > site/_generated/birth_death.out
 python examples/python/first_simulation.py > site/_generated/python.out
