@@ -1,0 +1,26 @@
+cff-version: 1.2.0
+message: "If you use okrates in your research, please cite the version you used."
+title: "okrates: A Modular and Trait-Based Kinetic Monte Carlo Framework in Rust"
+type: software
+authors:
+  - family-names: Ordillo
+    given-names: Viejay
+version: 0.1.0
+license: MIT
+repository-code: "https://github.com/vzordillo/okrates"
+abstract: >-
+  okrates is a residence-time (rejection-free) kinetic Monte Carlo framework
+  written in Rust, with typed Python bindings. Models supply states, transitions
+  and rates through traits; the engine performs transactional BKL steps with
+  interchangeable event catalogs, reproducible random streams, checkpoints,
+  ensemble runs, and parameter sensitivities and uncertainty propagation.
+  Included models cover vacancy and self-interstitial diffusion and
+  radiation-induced segregation in Fe-Cr alloys, reaction networks, ionic
+  lattice hopping and surface lattice-gas catalysis.
+keywords:
+  - kinetic Monte Carlo
+  - residence-time algorithm
+  - Rust
+  - radiation-induced segregation
+  - Fe-Cr alloys
+  - sensitivity analysis
