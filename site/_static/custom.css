@@ -254,3 +254,9 @@ figure.ok-figure {
   outline: 2px solid var(--ok-link) !important; outline-offset: 2px; box-shadow: none;
 }
 .headerlink:focus-visible { visibility: visible; opacity: 1; }
+/* Small schematics (state graphs) keep a readable scale instead of filling the column. */
+figure.ok-figure-narrow { max-width: 24rem; }
+figure.ok-figure-narrow > svg { min-width: 0; }
+
+/* keep code identifiers in tables on one line */
+.bd-article table code { white-space: nowrap !important; word-break: normal !important; overflow-wrap: normal !important; }
