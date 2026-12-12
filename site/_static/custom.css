@@ -240,3 +240,17 @@ html[data-theme="dark"] .bd-content img { border-radius: 0; }
 .bd-article code.literal span.pre { white-space: pre-wrap; }
 .bd-article dl dt.sig { white-space: normal; overflow-wrap: anywhere; font-size: .9em; }
 .bd-article dl dt.sig span.pre { white-space: pre-wrap; }
+.ok-noscript { font: .875rem/1.45 var(--ok-sans); color: var(--ok-muted); border-left: 2px solid var(--ok-rule); padding-left: .75rem; }
+/* Scroll cue on figures that scroll below 560 px: shadow at the edge that still has content. */
+figure.ok-figure {
+  background:
+    linear-gradient(to right, var(--ok-bg) 30%, transparent) left / 2rem 100% no-repeat local,
+    linear-gradient(to left, var(--ok-bg) 30%, transparent) right / 2rem 100% no-repeat local,
+    radial-gradient(farthest-side at 0 50%, var(--ok-rule), transparent) left / .75rem 100% no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, var(--ok-rule), transparent) right / .75rem 100% no-repeat scroll;
+}
+/* Every focusable element shows the same focus ring; the theme removes some. */
+:is(a, button, input, select, textarea, summary, pre, [tabindex]):focus-visible {
+  outline: 2px solid var(--ok-link) !important; outline-offset: 2px; box-shadow: none;
+}
+.headerlink:focus-visible { visibility: visible; opacity: 1; }

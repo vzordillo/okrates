@@ -57,7 +57,17 @@ literature value of 885 K. At 0.25% Cr the crossing was unresolved.
 At 15% Cr the fitted migration enthalpy exceeds the reference by 0.062 eV.
 Additional replicas alone cannot establish the cause of that offset.
 
-![Bulk flux coupling across compositions and temperatures](../../assets/fecr-ris-onsager.svg)
+```{raw} html
+<figure class="ok-figure" aria-label="Bulk flux coupling across compositions and temperatures">
+```
+
+```{raw} html
+:file: ../_generated/assets/fecr-ris-onsager.svg
+```
+
+```{raw} html
+</figure>
+```
 
 ## Radiation-induced segregation
 
@@ -73,7 +83,17 @@ cargo run --release --locked --example fecr_ris_segregation -- \
   --runs 16 --samples 30 --seed 20265100
 ```
 
-![Chromium segregation as temperature and irradiation rate change](../../assets/fecr-ris-segregation.svg)
+```{raw} html
+<figure class="ok-figure" aria-label="Chromium segregation as temperature and irradiation rate change">
+```
+
+```{raw} html
+:file: ../_generated/assets/fecr-ris-segregation.svg
+```
+
+```{raw} html
+</figure>
+```
 
 The archived sweep shows enrichment at low temperature and low Cr content
 and depletion in parts of the higher-temperature range. A bulk crossover
