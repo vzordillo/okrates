@@ -319,16 +319,16 @@ fn f2_pure_fe_cr_enthalpies_have_zero_derivative() {
 
 /// F5: the finite-difference driver against the LR estimate of the P0 derivatives at 1e3 jumps.
 /// Pure Fe (DH0_FE and ln nu_Fe of D*_Fe) and 2 Cr in 431 atoms (all six theta, D*_Fe and
-/// D*_Cr), 909.1 K, no anneal on either side, independent seeds. LR: 512 replicas, seeds
-/// 50_000 + r (pure Fe) and 60_000 + r (dilute). FD: 512 replicas, seed bases 7_000_000 and
-/// 7_100_000, default steps. The two estimators fit D* differently (origin slope over 20
-/// samples against MSD(t_end)/(6 t_end)), which differs from the other by transient terms of
-/// order 1/jumps.
+/// D*_Cr), 909.1 K, no anneal on either side, independent seeds. LR: 512 replicas, base seeds
+/// 50_000 (pure Fe) and 60_000 (dilute), replica r, separate InitialState and Dynamics streams.
+/// FD: 512 replicas, seed bases 7_000_000 and 7_100_000, default steps. The two estimators fit
+/// D* differently (origin slope over 20 samples against MSD(t_end)/(6 t_end)), which differs
+/// from the other by transient terms of order 1/jumps.
 #[test]
 #[ignore = "full tier: statistical"]
 fn f5_finite_differences_match_likelihood_ratio() {
-    use okrates_core::KmcRng;
     use okrates_core::sensitivity::SensitivityRun;
+    use okrates_core::{KmcRng, StreamRole};
     const REPLICAS: u64 = 512;
     const JUMPS: f64 = 1e3;
     for (cr_count, lr_seed, fd_seed, indices, species) in [
@@ -348,9 +348,18 @@ fn f5_finite_differences_match_likelihood_ratio() {
         let mut f = vec![Vec::new(); 2];
         let mut w = vec![Vec::new(); MIGRATION_PARAMETER_COUNT];
         for r in 0..REPLICAS {
-            let state = model.random_state(cr_count, lr_seed + r).unwrap();
-            let mut run =
-                SensitivityRun::new(model.clone(), state, KmcRng::from_seed(lr_seed + r)).unwrap();
+            let state = model
+                .random_state_with_rng(
+                    cr_count,
+                    &mut KmcRng::for_replica(lr_seed, r, StreamRole::InitialState),
+                )
+                .unwrap();
+            let mut run = SensitivityRun::new(
+                model.clone(),
+                state,
+                KmcRng::for_replica(lr_seed, r, StreamRole::Dynamics),
+            )
+            .unwrap();
             let score = run.advance_to(horizon, |_, _| {}).unwrap();
             let s = run.state();
             for (x, f_x) in f.iter_mut().enumerate() {
