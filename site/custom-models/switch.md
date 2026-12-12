@@ -93,4 +93,5 @@ only the part of the last wait inside the observation window.
 
 Review the [master equation](../fundamentals/index.md) or compare your
 implementation with the [core model contracts](https://github.com/vzordillo/okrates/blob/main/crates/okrates-core/src/model.rs).
-For a larger model, [separate topology from rates](index.md) before optimizing.
+Next, [combine twelve switches into a binding sensor](birth-death.md) and
+check the probability of every occupancy from zero to twelve.

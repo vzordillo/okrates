@@ -4,10 +4,15 @@ A model answers two questions. Which events can fire now, and what changes
 when one fires? The engine supplies the random draws, event selection and
 clock. Start with the smallest state that preserves the Markov property.
 
+Learn the trait on a two-state gate, then combine independent gates
+into a sensor. The second experiment produces trajectories you can
+analyze in the [statistics notebook](../statistics/replicas.md).
+
 ```{toctree}
 :maxdepth: 1
 
 switch
+birth-death
 ```
 
 ## Extending the basic contract
