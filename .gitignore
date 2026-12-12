@@ -8,3 +8,5 @@ python/okrates/*.so
 /OKRATES_REPO_PLAN.md
 /CHANGELOG.md
 /docs/
+/site/.venv/
+/site/_build/
