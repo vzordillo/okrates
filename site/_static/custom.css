@@ -205,3 +205,32 @@ figure.ok-figure { overflow-x: auto; }
 figure.ok-figure > svg { min-width: 560px; }
 .bd-article table td, .bd-article table th { padding: .4rem .75rem; vertical-align: top; }
 .bd-article table td p { margin: 0; }
+
+/* ---- Phase 2: raster/SVG images drawn for a white page ---- */
+/* Figures from assets/ and Matplotlib carry their own white background.
+   In dark mode they sit on a white plate instead of being recoloured. */
+.bd-article img { max-width: 100%; height: auto; }
+html[data-theme="dark"] .bd-article .cell_output img,
+html[data-theme="dark"] .bd-article img[src$=".svg"],
+html[data-theme="dark"] .bd-article img[src$=".png"] { background: #fff; padding: .5rem; }
+svg .ok-d1:is(circle) { fill: none; }
+svg rect.ok-d1.ok-selected, svg circle.ok-d1.ok-selected { fill: var(--ok-bar1); }
+svg marker .ok-ink, svg path.ok-arrow { fill: var(--ok-ink); stroke: none; }
+svg rect.ok-ink, svg rect.ok-muted, svg rect.ok-rule { fill: none; }
+svg :is(rect,circle,line,path,polyline).ok-rule { stroke: var(--ok-rule); }
+svg :is(rect,circle,line,path,polyline).ok-ink { stroke: var(--ok-ink); }
+svg :is(rect,circle,line,path,polyline).ok-muted { stroke: var(--ok-muted); }
+svg :is(rect,circle,line,path,polyline).ok-d1 { stroke: var(--ok-d1); }
+svg circle.ok-rule, svg circle.ok-ink { fill: none; }
+/* Images keep their own colours in dark mode: no dimming, white plate. */
+html[data-theme="dark"] img:not(.only-dark,.dark-light) { filter: none; }
+html[data-theme="dark"] .bd-content div.cell_output img { background-color: #fff; border-radius: 0; }
+html[data-theme="dark"] .bd-content img { border-radius: 0; }
+/* Notebook text output reads like other program output. */
+.bd-article div.cell_output .output.stream, .bd-article div.cell_output .output.text_plain {
+  background: var(--ok-surface); border-top: 1px dashed var(--ok-rule); margin-top: 0;
+}
+.bd-article div.cell_output .output.stream::before, .bd-article div.cell_output .output.text_plain::before {
+  content: "Output"; display: block; padding: .5rem 1rem 0;
+  font: 600 .7rem var(--ok-sans); letter-spacing: .06em; text-transform: uppercase; color: var(--ok-muted);
+}
