@@ -234,3 +234,9 @@ html[data-theme="dark"] .bd-content img { border-radius: 0; }
   content: "Output"; display: block; padding: .5rem 1rem 0;
   font: 600 .7rem var(--ok-sans); letter-spacing: .06em; text-transform: uppercase; color: var(--ok-muted);
 }
+
+/* ---- Phase 3: narrow screens ---- */
+.bd-article code.literal { overflow-wrap: anywhere; }
+.bd-article code.literal span.pre { white-space: pre-wrap; }
+.bd-article dl dt.sig { white-space: normal; overflow-wrap: anywhere; font-size: .9em; }
+.bd-article dl dt.sig span.pre { white-space: pre-wrap; }
