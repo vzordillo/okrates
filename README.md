@@ -5,7 +5,7 @@
 [![python](https://github.com/vzordillo/okrates/actions/workflows/python.yml/badge.svg?branch=main)](https://github.com/vzordillo/okrates/actions/workflows/python.yml)
 [![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-[Documentation](site/index.md) · [Build the book locally](site/reference/index.md#build-this-book) · [Implement a custom model](site/custom-models/switch.md)
+[Documentation](https://vzordillo.github.io/okrates/) · [Build the book locally](site/reference/index.md#build-this-book) · [Implement a custom model](https://vzordillo.github.io/okrates/custom-models/switch.html)
 
 ## About this repository
 
