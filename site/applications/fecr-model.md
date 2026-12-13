@@ -133,7 +133,7 @@ the creation generator in the checkpoint ({ref}`checkpoints`).
 - Interstitial–Cr interactions are first-neighbour only. The paper reports
   differences of up to 0.4 eV from DFT for migration barriers with three
   or four Cr neighbours ({cite:t}`senninger2016`, p. 5).
-- Creation of Frenkel pairs mimics electron irradiation, not neutron or
+- Creation of {term}`Frenkel pairs <Frenkel pair>` mimics electron irradiation, not neutron or
   heavy-ion cascades.
 - The choices in the table above are okrates' readings; a different
   reading of the same papers can give different numbers.

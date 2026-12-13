@@ -95,7 +95,7 @@ covariance and a variance ({ref}`sensitivity`, {ref}`uncertainty`).
 
 **Use exact quantities where they are known.** If a denominator is known
 exactly, divide by it rather than by its noisy estimate. The correlation
-factor of a single vacancy, for example, is the tracer diffusivity divided
+factor of a single vacancy, for example, is the {term}`tracer diffusivity` divided
 by the vacancy diffusivity, which for one vacancy on a lattice is fixed by
 the jump rate; dividing by a sampled vacancy diffusivity adds its noise to
 the result. The jackknife ratio is for denominators that are themselves

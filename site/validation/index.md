@@ -43,6 +43,9 @@ that it fails. Statistical tolerances are fixed before the run.
 
 Numbers and commands are on the [results page](../applications/fecr.md).
 All values come from a re-run with the current code on 2026-12-13.
+A comparison of segregation maps with experiments on Fe–Cr alloys was
+made with an earlier code version. It is qualitative, has not been checked
+against the full text of the experimental papers and is not reported here.
 
 ## Reproduce the checks
 

@@ -42,7 +42,7 @@ this, which is why okrates implements the direct method only.
 ## Cost of the direct method
 
 The direct method needs the total rate $R$ and a way to find the event
-selected by {eq}`eq-select-rule`. okrates offers two catalogs that give
+selected by {eq}`eq-select-rule`. okrates offers two {term}`catalogs <Catalog>` that give
 the same selection for the same random numbers up to rounding:
 
 | Catalog | Selection | Update after an event that changes $k$ rates | Best for |
