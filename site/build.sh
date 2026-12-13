@@ -22,6 +22,9 @@ python site/figures/rates_landscape.py > site/_generated/rates-landscape.svg
 cargo run --locked -q --release -p okrates-core --example sampling_grid > site/_generated/sampling_grid.csv && python site/figures/sampling_grid.py site/_generated/sampling_grid.csv site/_generated
 cargo run --locked -q --release -p okrates-core --example checkpoint_resume > site/_generated/checkpoint_resume.txt && python site/figures/checkpoint_summary.py site/_generated/checkpoint_resume.txt > site/_generated/checkpoint_resume.summary
 python site/figures/framework_diagrams.py site/_generated
+cargo run --locked -q --release -p okrates-core --example sensitivity_two_state > site/_generated/sensitivity.csv
+cargo run --locked -q --release -p okrates-core --example uncertainty_lognormal > site/_generated/uncertainty.csv
+python site/figures/sensitivity_plots.py site/_generated/sensitivity.csv site/_generated site/_generated/uncertainty.csv
 cargo run --locked -q --example random_walk -- 42 5 > site/_generated/walk.out
 grep -Fxq 'steps=5 time=4.358610' site/_generated/walk.out
 python site/figures/trajectory.py site/_generated/walk.out > site/_generated/trajectory.svg && python site/figures/selection_static.py > site/_generated/selection-static.svg
