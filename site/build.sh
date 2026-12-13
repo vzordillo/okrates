@@ -25,6 +25,10 @@ python site/figures/framework_diagrams.py site/_generated
 cargo run --locked -q --release -p okrates-core --example sensitivity_two_state > site/_generated/sensitivity.csv
 cargo run --locked -q --release -p okrates-core --example uncertainty_lognormal > site/_generated/uncertainty.csv
 python site/figures/sensitivity_plots.py site/_generated/sensitivity.csv site/_generated site/_generated/uncertainty.csv
+cargo run --locked -q --release -p okrates-models --example fecr_ris_segregation -- --cells 32 8 8 --temperature 650 --cr-frac 0.05 --k0 1e-6 --dpa-end 0.15 --steady-start-dpa 0.075 --capacity 1024 --runs 16 --samples 30 --seed 20261121 --profile-out site/_generated/ris_650K_cr005_prof.csv > site/_generated/ris_650K_cr005.log
+cargo run --locked -q --release -p okrates-models --example fecr_ris_segregation -- --cells 32 8 8 --temperature 650 --cr-frac 0.15 --k0 1e-6 --dpa-end 0.15 --steady-start-dpa 0.075 --capacity 1024 --runs 16 --samples 30 --seed 20261121 --profile-out site/_generated/ris_650K_cr015_prof.csv > site/_generated/ris_650K_cr015.log
+cargo run --locked -q --release -p okrates-models --example fecr_ris_segregation -- --cells 32 8 8 --temperature 950 --cr-frac 0.10 --k0 1e-3 --dpa-end 0.15 --steady-start-dpa 0.075 --capacity 1024 --runs 16 --samples 30 --seed 20261121 --profile-out site/_generated/ris_950K_cr010_prof.csv > site/_generated/ris_950K_cr010.log
+python site/figures/ris_profiles.py site/_generated site/_generated
 cargo run --locked -q --example random_walk -- 42 5 > site/_generated/walk.out
 grep -Fxq 'steps=5 time=4.358610' site/_generated/walk.out
 python site/figures/trajectory.py site/_generated/walk.out > site/_generated/trajectory.svg && python site/figures/selection_static.py > site/_generated/selection-static.svg

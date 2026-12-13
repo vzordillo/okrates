@@ -10,5 +10,6 @@ to this particular study.
 ```{toctree}
 :maxdepth: 1
 
+fecr-model
 fecr
 ```

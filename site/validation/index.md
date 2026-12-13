@@ -4,22 +4,45 @@
 **Validation** asks whether the process describes the system of interest.
 A correct random walk can still have the wrong activation energy.
 
-## Build a chain of checks
+## Verification: tests that guard each layer
 
-| Claim | Independent check | Failure to investigate |
+Each row names the test that checks the claim. Tests marked *full* run
+only with `--include-ignored`.
+
+| Claim | Test | Oracle |
 |---|---|---|
-| Event selection and clock | [Frequencies and mean wait](../fundamentals/event-selection.md) | Wrong normalization or time units |
-| Legal transitions | [Switch alternation and forbidden move](../custom-models/switch.md) | Partial mutation after an error |
-| Diffusion | [Exact vacancy coefficient](../getting-started/first-simulation.md) | Wrapped displacement or incorrect coordination |
-| Conservation | [Enzyme totals](../examples/index.md) | Stoichiometry or missing product |
-| Equilibrium | Compare $\pi_x k_{xy}$ with $\pi_y k_{yx}$ on every edge | Wrong reverse rate or inconsistent energies |
-| Incremental updates | Recompute all rates after each event on a small state space | Stale slots |
-| Restart | Compare state, time and future events with an uninterrupted run | Missing history or RNG state |
+| Events are selected in proportion to their rates, with exponential waits | `okrates-core/tests/statistical.rs`: `selection_frequencies_match_rates_*`, `hub_waiting_time_ks_*`, `waiting_time_independent_of_selected_event_*` | Exact frequencies and exponential distribution (KS test) |
+| Long-time occupation equals the stationary distribution | `okrates-core/tests/conformance.rs`: `nonreversible_cyclic_ctmc_matches_stationary_generator_solution`, `reversible_birth_death_ladder_obeys_detailed_balance` | Generator solved directly |
+| Escape times are correct | `conformance.rs`: `phase_type_absorbing_escape_times_match_matrix_exponential_cdf` | Matrix-exponential CDF |
+| Incremental catalog equals full rebuild | `okrates-core/tests/incremental.rs`: `incremental_catalog_matches_rebuild_on_star_graph`; `property_invariants.rs`: `sum_tree_property_invariants_across_sizes_and_random_mutations` | Rebuild after every event |
+| A failed step leaves no trace | `incremental.rs`: `failed_incremental_steps_roll_back_state_tree_clock_and_rng_atomically` | State, clock and RNG before the step |
+| Restart is exact | `okrates-core/tests/restart.rs`: `resumed_trajectory_matches_uninterrupted`, `golden_checkpoint_bytes`; `okrates-models/tests/restart.rs` | Uninterrupted run, stored bytes |
+| Ensembles do not depend on thread count | `okrates-core/tests/ensemble.rs`: `run_ensemble_is_identical_for_one_and_four_threads` | One-thread run |
+| Lattice models sample Boltzmann equilibrium | `okrates-models/tests/lattice_gas.rs`, `lattice_hopping.rs`, `reaction_network.rs` (`t1_`/`t2_` tests) | Exact CTMC stationary and transient solutions |
+| Fe–Cr rates obey detailed balance, also with the barrier floor | `okrates-models/tests/fecr.rs`: `detailed_balance_is_exact`; `fecr_martinez.rs`: `detailed_balance`, `floor_preserves_detailed_balance` | $\pi_x k_{xy} = \pi_y k_{yx}$ on every edge |
+| Martínez 2012 constants and barriers | `fecr_martinez.rs`: `constants_match_json`, `table2_barriers`, `oracle_0k`, `oracle_t800` | Table I and Table II of the paper |
+| Dumbbell barriers hold at temperature | `okrates-models/tests/fecr_ris.rs`: `t2_detailed_balance`, `t16_defining_barriers_hold_at_t` | The four defining pure-Fe barriers |
+| Recombination and sink rules | `fecr_ris.rs`: `t10_recombination_shells_and_fill_rule`, `t11_sink_absorption`, `recombination_takes_precedence_over_sink_absorption` | Hand-built configurations |
+| Recorded outputs do not drift | `okrates-core/tests/regression.rs`, `okrates-models/tests/regression.rs` | Pinned digests from earlier runs |
 
-Use identical random streams and compatible event order for stepwise
-comparisons. When catalogs enumerate differently, compare distributions
-and uncertainties. Define statistical tolerances before running tests.
-A seed makes a discrepancy reproducible. It cannot establish generality.
+Every new test is checked by injecting the bug it targets and confirming
+that it fails. Statistical tolerances are fixed before the run.
+
+## Validation: comparison with the literature
+
+| Target | Source | okrates | Status |
+|---|---|---|---|
+| Vacancy migration barriers, Table II | Martínez 2012 | 19 of 20 within 0.005 eV; H5 in Cr off by 0.0052 eV | agrees |
+| $D^*_{\rm Cr} > D^*_{\rm Fe}$ by vacancy exchange | Martínez 2012 | ratio 1.97–4.43 over 769–1000 K and 2–86 Cr atoms | agrees qualitatively |
+| $H_I^{\rm mig}$ at 0.25, 5, 10 % Cr | Senninger 2016, p. 6 | 0.338, 0.296, 0.268 eV against 0.34, 0.29, 0.27 eV | agrees |
+| $H_I^{\rm mig}$ at 15 % Cr | Senninger 2016, p. 6 | 0.312 eV against 0.25 eV | miss |
+| Flux-coupling crossover $T^*$ at 5 and 10 % Cr | Senninger 2016 | 913.3 K against 884.9 K; 768.3 K against 814.6 K | within 50 K |
+| $T^*$ at 0.25 and 1 % Cr | Senninger 2016 | 453.4 K against 554.7 K; no crossing against 607.1 K | miss |
+| Interstitial diffusivity crossing $T_s$ | Senninger 2016, p. 6 | 749–1081 K against about 600 K | miss |
+| Sign of Cr segregation | Senninger 2016 | enrichment at 650 K and low Cr, depletion at 950 K | agrees qualitatively; boxes smaller than the paper's |
+
+Numbers and commands are on the [results page](../applications/fecr.md).
+All values come from a re-run with the current code on 2026-12-13.
 
 ## Reproduce the checks
 
@@ -49,9 +72,3 @@ Save `git rev-parse HEAD`, any local changes, `rustc -Vv`, the lockfile,
 hardware, thread count, exact arguments, model parameters, seeds, sample
 windows and analysis scripts. Archive results under a new revision and
 configuration identifier so a rerun preserves earlier measurements.
-
-The [historical record at aaf6550](https://github.com/vzordillo/okrates/blob/aaf65508625326d426eb0eea995aa970c67a774e/README.md#test-cases)
-preserves the reported configurations and results. This identifies the
-report revision. The generating commit for each older figure is not
-independently established. Treat digitization uncertainty, model discrepancies
-and statistical error as separate contributions.
