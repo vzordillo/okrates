@@ -8,7 +8,7 @@ XLINK = "http://www.w3.org/1999/xlink"
 ET.register_namespace("", SVG)
 ET.register_namespace("xlink", XLINK)
 TITLE = f"{{{SVG}}}title"
-NAMES = ("fecr-ris-onsager", "fecr-ris-segregation", "reaction-network-mm",
+NAMES = ("fecr-ris-onsager", "fecr-ris-segregation", "reaction-network-mm", "catalog-scaling",
          "ionic-diffusion-fcc", "surface-catalysis-co")
 COORDS = "d points x y x1 y1 x2 y2 cx cy r rx ry width height transform viewBox".split()
 COLORS = {

@@ -98,4 +98,5 @@ examples/index
 applications/index
 validation/index
 reference/index
+bibliography
 ```

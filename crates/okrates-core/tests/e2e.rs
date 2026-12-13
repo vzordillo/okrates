@@ -211,3 +211,58 @@ fn birth_death_csv_relaxes_to_equilibrium() {
     // Binomial(12, 1/3): variance 8/3, standard error of the mean 0.0255.
     assert!((mean - 4.0).abs() < 0.13, "mean at t = 4: {mean}");
 }
+
+#[test]
+fn master_equation_matches_exact_solution() {
+    let (code, stdout, stderr) = run(&mut example("master_equation"));
+    assert_eq!(code, 0, "stderr: {stderr}");
+    let mut lines = stdout.lines().filter(|line| !line.starts_with('#'));
+    assert_eq!(lines.next(), Some("t,p0,p1,p2,e0,e1,e2,se0,se1,se2"));
+    let numbers = |line: &str| {
+        line.split(',')
+            .map(|v| v.parse::<f64>().unwrap())
+            .collect::<Vec<_>>()
+    };
+    let mut max_z = 0.0_f64;
+    for i in 0..=40 {
+        let row = numbers(lines.next().unwrap());
+        assert_eq!(row.len(), 10);
+        assert_eq!(row[0], f64::from(i) / 10.0);
+        assert!((row[1..4].iter().sum::<f64>() - 1.0).abs() < 1e-12);
+        for x in 1..=3 {
+            if i == 0 {
+                assert_eq!(row[x], row[x + 3]);
+            } else {
+                let z = (row[x] - row[x + 3]).abs() / row[x + 6];
+                assert!(z < 5.0, "{row:?}");
+                max_z = max_z.max(z);
+            }
+        }
+    }
+    assert_eq!(lines.next(), Some(""));
+    assert_eq!(lines.next(), Some("state,pi,flux_out_forward,flux_back"));
+    let fluxes: Vec<_> = lines
+        .by_ref()
+        .take_while(|s| !s.is_empty())
+        .map(numbers)
+        .collect();
+    assert_eq!(fluxes.len(), 3);
+    assert_eq!(lines.next(), Some("bin_lo,bin_hi,count,expected"));
+    let summary: HashMap<_, f64> = lines
+        .next_back()
+        .unwrap()
+        .strip_prefix("summary,")
+        .unwrap()
+        .split(',')
+        .map(|field| {
+            let (key, value) = field.split_once('=').unwrap();
+            (key, value.parse().unwrap())
+        })
+        .collect();
+    assert_eq!(summary["max_z"], max_z);
+    assert!(summary["ks_p"] > 1e-3);
+    for (x, row) in fluxes.iter().enumerate() {
+        assert_eq!(row[0], x as f64);
+        assert!((row[2] - row[3] - summary["J"]).abs() < 1e-9);
+    }
+}

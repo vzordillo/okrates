@@ -8,6 +8,17 @@ mkdir -p site/_generated
 for example in first_simulation event_selection switch; do
     cargo run --locked -q --example "$example" > "site/_generated/$example.out"
 done
+cargo run --locked -q --release --example master_equation > site/_generated/master_equation.csv && python site/figures/master_equation.py site/_generated/master_equation.csv site/_generated
+python - site/_generated/master_equation.csv > site/_generated/master_equation.summary <<'PY'
+import sys
+line = open(sys.argv[1]).read().strip().splitlines()[-1]
+v = dict(kv.split("=") for kv in line.split(",")[1:])
+print(f"largest |simulated - exact| / standard error  {float(v['max_z']):.2f}   (limit 5)")
+print(f"Kolmogorov-Smirnov test of state-0 waits      D = {float(v['ks_d']):.4f}, p = {float(v['ks_p']):.3f}   (limit p > 0.001)")
+print(f"state-0 waits tested                          {v['n_waits']}")
+print(f"stationary cycle current J                    {float(v['J']):.6f} s^-1")
+PY
+python site/figures/rates_landscape.py > site/_generated/rates-landscape.svg
 cargo run --locked -q --example random_walk -- 42 5 > site/_generated/walk.out
 grep -Fxq 'steps=5 time=4.358610' site/_generated/walk.out
 python site/figures/trajectory.py site/_generated/walk.out > site/_generated/trajectory.svg && python site/figures/selection_static.py > site/_generated/selection-static.svg

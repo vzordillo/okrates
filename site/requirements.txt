@@ -29,6 +29,7 @@ jupyter-cache==1.0.1
 jupyter-client==8.10.0
 jupyter-core==5.9.1
 kiwisolver==1.5.1
+latexcodec==3.0.1
 lazy-importer==0.1.0
 linkify-it-py==2.2.0
 markdown-it-py==4.3.0
@@ -52,6 +53,8 @@ prompt-toolkit==3.0.53
 psutil==7.2.2
 ptyprocess==0.7.0
 pure-eval==0.2.4
+pybtex==0.26.1
+pybtex-docutils==1.0.3
 pydata-sphinx-theme==0.25.0
 pygments==2.21.0
 pyparsing==3.3.3
@@ -68,6 +71,7 @@ sphinx==9.2.0
 sphinx-copybutton==0.5.2
 sphinx-design==0.8.0
 sphinxcontrib-applehelp==2.0.0
+sphinxcontrib-bibtex==2.7.0
 sphinxcontrib-devhelp==2.0.0
 sphinxcontrib-htmlhelp==2.1.0
 sphinxcontrib-jsmath==2.0.0

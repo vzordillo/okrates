@@ -8,7 +8,15 @@ extensions = [
     "sphinx_design",
     "sphinx_copybutton",
     "sphinxcontrib.mermaid",
+    "sphinxcontrib.bibtex",
 ]
+# Bibliography: refs.bib; every entry checked against its Crossref record.
+bibtex_bibfiles = ["refs.bib"]
+bibtex_reference_style = "author_year"
+bibtex_default_style = "plain"
+math_numfig = True
+numfig = True
+math_eqref_format = "({number})"
 myst_enable_extensions = ["colon_fence", "dollarmath", "amsmath", "linkify"]
 nb_execution_mode = "force"
 nb_execution_raise_on_error = True

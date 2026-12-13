@@ -1,46 +1,72 @@
-# Fundamentals of kMC
+# Fundamentals of kinetic Monte Carlo
 
-A **state** contains enough information to predict the distribution of the
-next change. An **event** changes that state. A **rate** $k_{xy}$ gives the
-probability per unit time of a transition from $x$ to $y$. In a short interval
-$h$, the probability is $k_{xy}h+o(h)$. Rates can exceed one. Probabilities cannot.
+Kinetic Monte Carlo (kMC) generates trajectories of a continuous-time
+Markov jump process: a system that stays in a discrete state for a random
+time and then jumps to another state. Each trajectory is an exact sample of
+the process defined by the rates. Averages over trajectories estimate the
+time-dependent probabilities that the master equation describes, without
+writing down that equation for a state space that is usually far too large
+to store {cite:p}`gillespie1976,fichthorn1991,voter2007`.
 
-## From a single trajectory to a population
+This part derives the method from its assumptions and connects every step
+to the okrates types that carry it out.
 
-In a continuous-time Markov chain the current state determines future
-transition probabilities. Let $p_x(t)$ be the fraction of an ideal ensemble
-in state $x$. Count arrivals and departures to obtain the master equation
+| Chapter | Question it answers |
+| --- | --- |
+| [Markov jump processes and the master equation](markov.md) | What process does kMC sample, and what exact quantities can a simulation be checked against? |
+| [Event selection and residence time](event-selection.md) | Which event fires next, after how long, and why are these two choices independent? |
+| [Rates from physics](rates.md) | Where do the rates come from, which constraints must they obey, and how sensitive are results to them? |
+| [Rejection-free and rejection algorithms](algorithms.md) | How do the BKL, Gillespie and rejection variants relate, and what does each cost? |
 
-$$
-\frac{dp_x}{dt} = \sum_{y\ne x}\left[p_y k_{yx}-p_x k_{xy}\right].
-$$
+(assumptions)=
+## Assumptions
 
-Each departure appears as an arrival elsewhere, so total probability stays
-one. Instead of integrating an equation for every possible state, kMC
-samples individual paths. Average over many paths to estimate $p_x(t)$.
+The method rests on three assumptions. Each chapter states where it
+enters and what to do when it fails.
 
-## Choosing physical rates
+1. **Markov property.** The current state determines the distribution of
+   the future. Memory of how long the system has waited must be part of the
+   state if it matters.
+2. **Time-homogeneous rates within a residence.** Rates may depend on the
+   state but do not change while the system waits in it. Time-dependent
+   fields require a time-dependent hazard instead.
+3. **Separation of time scales.** Each event is rare compared with the
+   vibrations that lead to it, so that successive events are uncorrelated
+   and a rate is well defined.
 
-For an activated hop over a barrier $E_m$, a common approximation is
-$k=\nu\exp[-E_m/(k_B T)]$. The prefactor $\nu$ has units of inverse time.
-Use the same energy unit for $E_m$ and $k_B T$. A barrier error of
-$k_B T\ln 2$ changes the rate by a factor of two.
+(notation)=
+## Notation
 
-At equilibrium, **detailed balance** requires
-$\pi_x k_{xy}=\pi_y k_{yx}$ for each pair. This condition implies
-stationarity. A driven system can have stationary probabilities and still
-carry a circulating current.
+Symbols keep the same meaning throughout the documentation. Units follow
+SI except energies, which are in electronvolts.
 
-## When the assumptions fail
-
-A slow exit can trap a trajectory for much longer than your observation
-window. A state with no positive exit rate is absorbing. Distinguish both
-from a rate rounded to zero. If the waiting history matters, augment the
-state. If a field changes continuously during a wait, integrate the
-time-dependent hazard instead of freezing the rates.
+| Symbol | Meaning | Unit |
+| --- | --- | --- |
+| $x, y$ | states of the system | |
+| $\mathcal S$ | state space | |
+| $k_{xy}$ | transition rate from $x$ to $y \ne x$ | s⁻¹ |
+| $Q$ | generator matrix, $Q_{xy}=k_{xy}$ for $x\ne y$, $Q_{xx}=-R_x$ | s⁻¹ |
+| $R_x = \sum_{y\ne x} k_{xy}$ | total escape rate from $x$ | s⁻¹ |
+| $M$ | number of events enabled in the current state | |
+| $r_i$ | rate of event $i$ in the current state ($i=1,\dots,M$) | s⁻¹ |
+| $R=\sum_i r_i$ | total rate in the current state | s⁻¹ |
+| $p_x(t)$ | probability of being in $x$ at time $t$ | |
+| $\pi_x$ | stationary probability of $x$ | |
+| $J_{xy}=\pi_x k_{xy}-\pi_y k_{yx}$ | net stationary probability current from $x$ to $y$ | s⁻¹ |
+| $\Delta t$ | residence (waiting) time before the next event | s |
+| $S(t)$ | survival function, probability that no event has fired by $t$ | |
+| $u, v$ | independent uniform random numbers | |
+| $\nu$ | attempt frequency (prefactor) | s⁻¹ |
+| $E_m$ | migration barrier | eV |
+| $\Delta E = E_y - E_x$ | energy change of a transition | eV |
+| $k_B$ | Boltzmann constant, $8.617333262\times10^{-5}$ | eV K⁻¹ |
+| $T$ | temperature | K |
 
 ```{toctree}
 :maxdepth: 1
 
+markov
 event-selection
+rates
+algorithms
 ```
