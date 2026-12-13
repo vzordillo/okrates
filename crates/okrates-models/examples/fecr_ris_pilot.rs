@@ -29,6 +29,12 @@ use tally::Tally;
 use rand_chacha::ChaCha12Rng;
 use rand_chacha::rand_core::{Rng, SeedableRng};
 
+/// Default box: `[256, 64, 64]` cells, `2 × 256 × 64 × 64 = 512 × 64 × 64` sites, the box of
+/// Senninger et al., Acta Mater. 103, 1 (2016), p. 6 ("N = 512 × 64 × 64 bcc sites"), read as a
+/// site count as for their transport box ("N = 4096 bcc sites", p. 5). The sink plane is at x = 0
+/// and, with periodic boundaries, the sink spacing is 256 cells (512 planes).
+pub const DEFAULT_CELLS: [usize; 3] = [256, 64, 64];
+
 const USAGE: &str = "usage: fecr_ris_pilot --temperature K --k0 dpa_per_s --dpa-end x --capacity P --seed s [--cells nx ny nz] [--report-every-steps n]";
 
 fn usage() -> ! {
@@ -55,7 +61,7 @@ fn parse() -> Args {
     let argv: Vec<String> = env::args().skip(1).collect();
     let (mut temperature, mut k0, mut dpa_end, mut capacity, mut seed) =
         (None, None, None, None, None);
-    let mut cells = [128, 32, 32];
+    let mut cells = DEFAULT_CELLS;
     let mut report_every = 100_000_u64;
     let mut i = 0;
     let next = |i: &mut usize| -> &str {

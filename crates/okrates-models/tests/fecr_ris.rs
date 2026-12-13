@@ -1608,6 +1608,18 @@ fn t12_round_trip_and_corruption() {
 #[path = "../examples/fecr_ris_pilot.rs"]
 mod pilot;
 
+/// The pilot's default box has the site count of Senninger et al. (2016), p. 6:
+/// N = 512 × 64 × 64 bcc sites, two sites per cubic cell, long axis normal to the sink.
+#[test]
+fn pilot_default_box_matches_senninger2016_site_count() {
+    let [nx, ny, nz] = pilot::DEFAULT_CELLS;
+    assert_eq!(2 * nx * ny * nz, 512 * 64 * 64);
+    assert!(
+        nx > ny && nx > nz,
+        "the long axis must be x, normal to the sink plane"
+    );
+}
+
 /// The pilot places Cr on stream 2, not on the engine's stream 0, so its first draw is not
 /// the engine's first uniform, and the same seed still gives the same placement.
 #[test]
