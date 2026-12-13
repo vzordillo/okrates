@@ -310,3 +310,55 @@ fn checkpoint_resume_example_matches_uninterrupted() {
     assert!((time - 1114.0465560769087).abs() < 1e-9);
     assert_eq!(lines.next(), None);
 }
+
+#[test]
+fn sensitivity_two_state_matches_exact_derivatives() {
+    let (code, stdout, stderr) = run(&mut example("sensitivity_two_state"));
+    assert_eq!(code, 0, "stderr: {stderr}");
+    let mut lines = stdout.lines();
+    let summary = lines.next_back().unwrap().strip_prefix("summary,").unwrap();
+    let mut fields = summary.split(',');
+    for (prefix, key) in [
+        ("fixed,0,", "fixed_z0="),
+        ("fixed,1,", "fixed_z1="),
+        ("window,10,", "window10_z="),
+    ] {
+        let row: Vec<f64> = lines
+            .find_map(|line| line.strip_prefix(prefix))
+            .unwrap()
+            .split(',')
+            .map(|v| v.parse().unwrap())
+            .collect();
+        let z: f64 = fields
+            .next()
+            .unwrap()
+            .strip_prefix(key)
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert_eq!(z, (row[0] - row[2]) / row[1]);
+        assert!(z.abs() < 5.0, "{summary}");
+    }
+}
+
+#[test]
+fn uncertainty_lognormal_matches_exact_variance() {
+    let (code, stdout, stderr) = run(&mut example("uncertainty_lognormal"));
+    assert_eq!(code, 0, "stderr: {stderr}");
+    let summary: HashMap<_, f64> = stdout
+        .trim_end()
+        .strip_prefix("summary,")
+        .unwrap()
+        .split(',')
+        .map(|field| {
+            let (key, value) = field.split_once('=').unwrap();
+            (key, value.parse().unwrap())
+        })
+        .collect();
+    let z = (summary["v_theta"] - summary["exact"]) / summary["se"];
+    assert_eq!(summary["z"], z);
+    assert!(z.abs() < 5.0, "{stdout}");
+    for key in ["first_order", "mean", "q05", "q50", "q95"] {
+        assert!(summary[key].is_finite(), "{stdout}");
+    }
+}
