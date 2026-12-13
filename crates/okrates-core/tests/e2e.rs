@@ -266,3 +266,47 @@ fn master_equation_matches_exact_solution() {
         assert!((row[2] - row[3] - summary["J"]).abs() < 1e-9);
     }
 }
+
+#[test]
+fn sampling_grid_example_samples_pre_event_state_and_ties() {
+    let (code, stdout, stderr) = run(&mut example("sampling_grid"));
+    assert_eq!(code, 0, "stderr: {stderr}");
+    let lines: Vec<_> = stdout.lines().collect();
+    assert_eq!(lines.len(), 17);
+    let tie = lines[0]
+        .strip_prefix("event,1,")
+        .unwrap()
+        .strip_suffix(",1")
+        .unwrap();
+    assert_eq!(lines[8], format!("sample,{tie},1"));
+    for (line, node) in lines[9..16].iter().zip(["1", "2", "0", "1", "2", "0", "1"]) {
+        assert_eq!(line.rsplit_once(',').unwrap().1, node);
+    }
+    assert_eq!(
+        lines[16],
+        format!("summary,samples=8,tie_time={tie},tie_value=1,fired_steps=8,steps_in_window=7")
+    );
+}
+
+#[test]
+fn checkpoint_resume_example_matches_uninterrupted() {
+    let (code, stdout, stderr) = run(&mut example("checkpoint_resume"));
+    assert_eq!(code, 0, "stderr: {stderr}");
+    let mut lines = stdout.lines();
+    assert_eq!(lines.next(), Some("checkpoint,len=241"));
+    assert_eq!(
+        lines.next(),
+        Some(r"header,magic=OKRCKPT\u{0},version=2,steps=1000")
+    );
+    let time: f64 = lines
+        .next()
+        .unwrap()
+        .strip_prefix("summary,steps=2000,time=")
+        .unwrap()
+        .strip_suffix(",state=0,match=true,v1=UnsupportedVersion(1),params=ParamsMismatch")
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!((time - 1114.0465560769087).abs() < 1e-9);
+    assert_eq!(lines.next(), None);
+}
