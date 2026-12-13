@@ -145,7 +145,7 @@ of 0.1 is biased low by more than five standard errors while a window of
 - When an event's rate is zero for some parameter values and positive for
   others (a rate cut-off), the support changes and {eq}`eq-lr-identity`
   does not apply. Where a rate is not differentiable, for example at the
-  point where a barrier floor such as $\max(E, 0, \Delta E)$ becomes
+  point where a {term}`barrier floor` such as $\max(E, 0, \Delta E)$ becomes
   active, the derivative supplied by the model is one-sided.
 - The variance of the fixed-time score grows with $T$ (roughly with the
   number of events), so long horizons need many replicas; the windowed

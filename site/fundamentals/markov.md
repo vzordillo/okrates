@@ -26,7 +26,7 @@ Q_{xy} = k_{xy}\ (x\neq y), \qquad Q_{xx} = -R_x = -\sum_{y\ne x} k_{xy},
 ```
 
 whose rows sum to zero. $R_x$ is the total escape rate from $x$. A state
-with $R_x=0$ is **absorbing**: once entered, it is never left
+with $R_x=0$ is **{term}`absorbing <Absorbing state>`**: once entered, it is never left
 {cite:p}`norris1997`.
 
 ## The master equation

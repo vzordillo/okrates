@@ -39,7 +39,7 @@ floor was applied in 517 evaluations; all other points needed none.
 ## Interstitial transport and flux coupling
 
 Senninger et al. compare two flux-coupling ratios: $L_{\rm Cr,I}/L_{\rm Fe,I}$
-for dumbbells and $L_{\rm Cr,V}/L_{\rm Fe,V}$ for vacancies. Where they
+for {term}`dumbbells <Dumbbell>` and $L_{\rm Cr,V}/L_{\rm Fe,V}$ for vacancies. Where they
 cross, at $T^*$, the sign of Cr segregation at a sink is expected to
 change. A single bulk point is computed with:
 
@@ -79,7 +79,7 @@ With Frenkel-pair creation, recombination and a planar sink, the code
 measures the Cr profile across planes. $S_{\rm Cr}$, the Cr excess
 integrated over the profile, is positive for enrichment and negative for
 depletion. These runs use a $32 \times 8 \times 8$ cell box, 16 replicas
-and a dose of 0.15 dpa, averaged from 0.075 dpa.
+and a dose of 0.15 {term}`dpa`, averaged from 0.075 dpa.
 
 ```bash
 cargo run --release --locked -p okrates-models --example fecr_ris_segregation -- \
