@@ -118,6 +118,7 @@ fn parse_env_key(env_key: &str) -> Result<EnvKey, String> {
 pub struct TabulatedEnergetics {
     barrier_set: BarrierSet,
     sha256: String,
+    legacy_json_sha256: Option<String>,
     index: HashMap<(Species, EnvKey), usize>,
     uses_saddle_shell: bool,
 }
@@ -127,9 +128,10 @@ impl TabulatedEnergetics {
         barrier_set
             .validate()
             .map_err(|err| FeCrError::BarrierTable(err.to_string()))?;
-        let sha256 = barrier_set
-            .content_sha256()
-            .map_err(|err| FeCrError::BarrierTable(err.to_string()))?;
+        let sha256 = barrier_set.canonical_sha256();
+        // Checkpoints written before the canonical digest carry this one instead.
+        #[allow(deprecated)]
+        let legacy_json_sha256 = barrier_set.content_sha256().ok();
 
         let mut index = HashMap::with_capacity(barrier_set.records.len());
         let mut parsed_keys = Vec::with_capacity(barrier_set.records.len());
@@ -229,6 +231,7 @@ impl TabulatedEnergetics {
         Ok(Self {
             barrier_set,
             sha256,
+            legacy_json_sha256,
             index,
             uses_saddle_shell,
         })
@@ -238,6 +241,7 @@ impl TabulatedEnergetics {
         &self.barrier_set
     }
 
+    /// [`BarrierSet::canonical_sha256`] of the table, recorded in manifests and checkpoints.
     pub fn barrier_set_sha256(&self) -> &str {
         &self.sha256
     }
@@ -535,6 +539,17 @@ impl Checkpointable for FeCrModel<TabulatedEnergetics> {
     fn encode_params(&self, out: &mut Vec<u8>) {
         encode_fecr_common_params(self, out);
         out.extend_from_slice(self.energetics().barrier_set_sha256().as_bytes());
+    }
+
+    /// Accepts checkpoints that recorded the earlier `serde_json` digest of the same table.
+    fn legacy_params(&self) -> Vec<Vec<u8>> {
+        let Some(legacy) = &self.energetics().legacy_json_sha256 else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        encode_fecr_common_params(self, &mut out);
+        out.extend_from_slice(legacy.as_bytes());
+        vec![out]
     }
 
     fn encode_state(&self, state: &Self::State, out: &mut Vec<u8>) {

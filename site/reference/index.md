@@ -119,6 +119,13 @@ $\Delta E=E_{\rm final}-E_{\rm initial}$. Check that forward minus reverse
 barrier equals $\Delta E$ within tolerance. Pairwise agreement cannot
 establish consistency around every closed cycle. Check prefactors as well.
 
+`validate_barrier_set` returns the table's canonical SHA-256: the digest
+of a fixed binary encoding of every field in record order
+(`BarrierSet::canonical_sha256`), so it does not change when a JSON library
+formats numbers differently. Tabulated manifests and checkpoints record this
+digest. Checkpoints written by earlier versions, which recorded a digest of
+the JSON text, still resume.
+
 `RunManifest` records parameters and provenance for supported workflows.
 Keep the original inputs with the hashes. Use a checkpoint to continue a
 trajectory and a manifest to identify how it was produced.

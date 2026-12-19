@@ -814,7 +814,7 @@ fn validate_barrier_set_json(
             Some(t) => set.validate_at_temperature(t).map_err(|e| e.to_string())?,
             None => set.validate().map_err(|e| e.to_string())?,
         }
-        set.content_sha256().map_err(|e| e.to_string())
+        Ok(set.canonical_sha256())
     })
     .map_err(value_error)
 }

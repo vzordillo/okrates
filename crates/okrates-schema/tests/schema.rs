@@ -91,10 +91,7 @@ fn barrier_set_enforces_detailed_balance_positivity_temperature_and_float_roundt
         reloaded.records[0].forward_barrier_ev.to_bits(),
         sub_ulp.to_bits()
     );
-    assert_eq!(
-        set.content_sha256().unwrap(),
-        reloaded.content_sha256().unwrap()
-    );
+    assert_eq!(set.canonical_sha256(), reloaded.canonical_sha256());
 
     assert!(set.validate_at_temperature(773.0).is_ok());
     assert!(matches!(
@@ -514,3 +511,109 @@ fn sha256_hex_matches_a_known_answer() {
         "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
     );
 }
+
+fn canonical_fixture() -> BarrierSet {
+    BarrierSet::new(
+        "canonical-fixture",
+        1e-9,
+        vec![
+            BarrierRecord {
+                id: "fe_full".into(),
+                migrating_species: "Fe".into(),
+                env_key: "cs=1,ca=2,cv=0".into(),
+                forward_barrier_ev: 0.68,
+                reverse_barrier_ev: 0.63,
+                delta_energy_ev: 0.05,
+                attempt_frequency_hz: 1e13,
+                reverse_attempt_frequency_hz: Some(9.5e12),
+                barrier_std_ev: Some(0.015),
+                temp_range_k: Some([500.0, 1100.0]),
+                provenance: Some(okrates_schema::BarrierProvenance {
+                    source_code: "VASP".into(),
+                    functional: Some("PBE".into()),
+                    workflow_id: None,
+                }),
+            },
+            BarrierRecord {
+                id: "cr_wild".into(),
+                migrating_species: "Cr".into(),
+                env_key: "*".into(),
+                forward_barrier_ev: 0.1 + 0.2,
+                reverse_barrier_ev: 0.1 + 0.2,
+                delta_energy_ev: -0.0,
+                attempt_frequency_hz: 5e-324,
+                reverse_attempt_frequency_hz: None,
+                barrier_std_ev: None,
+                temp_range_k: None,
+                provenance: None,
+            },
+        ],
+    )
+    .unwrap()
+}
+
+#[test]
+fn canonical_sha256_is_pinned_and_independent_of_json_layout() {
+    let set = canonical_fixture();
+    // Computed by an independent implementation of the layout documented on
+    // `BarrierSet::canonical_bytes` (Python `struct` + `hashlib`), not by this crate.
+    assert_eq!(set.canonical_sha256(), CANONICAL_FIXTURE_SHA256);
+    assert_eq!(sha256_hex(&set.canonical_bytes()), CANONICAL_FIXTURE_SHA256);
+    for json in [
+        serde_json::to_string(&set).unwrap(),
+        serde_json::to_string_pretty(&set).unwrap(),
+    ] {
+        let reloaded = BarrierSet::from_json_str(&json).unwrap();
+        assert_eq!(reloaded.canonical_sha256(), CANONICAL_FIXTURE_SHA256);
+    }
+}
+
+#[test]
+fn canonical_sha256_changes_with_every_field() {
+    let base = canonical_fixture();
+    let digest = base.canonical_sha256();
+    type Edit = fn(&mut BarrierSet);
+    let edits: [(&str, Edit); 16] = [
+        ("name", |s| s.name.push('x')),
+        ("tolerance", |s| s.tolerance_ev = 2e-9),
+        ("record order", |s| s.records.swap(0, 1)),
+        ("id", |s| s.records[0].id.push('x')),
+        ("species", |s| s.records[1].migrating_species = "Fe".into()),
+        ("env_key", |s| s.records[0].env_key.push('x')),
+        ("forward", |s| s.records[0].forward_barrier_ev = 0.69),
+        ("reverse", |s| s.records[0].reverse_barrier_ev = 0.64),
+        ("delta sign of zero", |s| s.records[1].delta_energy_ev = 0.0),
+        ("attempt", |s| s.records[0].attempt_frequency_hz = 2e13),
+        ("reverse attempt", |s| {
+            s.records[1].reverse_attempt_frequency_hz = Some(0.0)
+        }),
+        ("std", |s| s.records[0].barrier_std_ev = None),
+        ("temp range", |s| {
+            s.records[0].temp_range_k = Some([500.0, 1000.0])
+        }),
+        ("provenance", |s| s.records[0].provenance = None),
+        ("functional", |s| {
+            s.records[0].provenance.as_mut().unwrap().functional = None
+        }),
+        ("workflow", |s| {
+            s.records[0].provenance.as_mut().unwrap().workflow_id = Some(String::new())
+        }),
+    ];
+    for (label, edit) in edits {
+        let mut changed = base.clone();
+        edit(&mut changed);
+        assert_ne!(changed.canonical_sha256(), digest, "{label}");
+    }
+}
+
+#[test]
+#[allow(deprecated)]
+fn legacy_content_sha256_still_hashes_compact_json() {
+    let set = canonical_fixture();
+    let json = serde_json::to_vec(&set).unwrap();
+    assert_eq!(set.content_sha256().unwrap(), sha256_hex(&json));
+    assert_ne!(set.content_sha256().unwrap(), set.canonical_sha256());
+}
+
+const CANONICAL_FIXTURE_SHA256: &str =
+    "e11d57d448ae0399727fa5e4f032572cce93c4378ffb8d00e8d3071b154cc27e";

@@ -391,7 +391,116 @@ impl BarrierSet {
         Ok(())
     }
 
+    /// SHA-256 of the compact `serde_json` text of this set.
+    ///
+    /// The digest depends on how `serde_json` formats floats, so a dependency update can change
+    /// it for the same records. Kept to check manifests and checkpoints written before
+    /// [`Self::canonical_sha256`] existed.
+    #[deprecated(
+        note = "depends on serde_json float formatting; use `canonical_sha256`, which hashes a \
+                fixed binary encoding"
+    )]
     pub fn content_sha256(&self) -> Result<String, serde_json::Error> {
         Ok(sha256_hex(&serde_json::to_vec(self)?))
+    }
+
+    /// Lowercase hex SHA-256 of [`Self::canonical_bytes`].
+    ///
+    /// Depends only on the field values and record order, not on any serializer.
+    pub fn canonical_sha256(&self) -> String {
+        sha256_hex(&self.canonical_bytes())
+    }
+
+    /// Fixed binary encoding hashed by [`Self::canonical_sha256`] (layout version 1).
+    ///
+    /// Starts with the tag `okrates.barrier_set.canonical.v1\0`, then every field in declaration
+    /// order: `u32` and `u64` little-endian, `f64` as its IEEE-754 bit pattern (little-endian, so
+    /// `-0.0` and `0.0` differ), strings as a `u64` byte length and UTF-8 bytes, sequences as a
+    /// `u64` count and their items, and options as `0` or `1` followed by the value. Adding a
+    /// field to [`BarrierSet`], [`BarrierRecord`] or [`BarrierProvenance`] does not compile until
+    /// it is encoded here, and must come with a new layout version.
+    pub fn canonical_bytes(&self) -> Vec<u8> {
+        let Self {
+            schema_version,
+            name,
+            tolerance_ev,
+            records,
+        } = self;
+        let mut out = Vec::with_capacity(64 + 160 * records.len());
+        out.extend_from_slice(CANONICAL_TAG);
+        out.extend_from_slice(&schema_version.to_le_bytes());
+        put_str(&mut out, name);
+        put_f64(&mut out, *tolerance_ev);
+        put_len(&mut out, records.len());
+        for record in records {
+            let BarrierRecord {
+                id,
+                migrating_species,
+                env_key,
+                forward_barrier_ev,
+                reverse_barrier_ev,
+                delta_energy_ev,
+                attempt_frequency_hz,
+                reverse_attempt_frequency_hz,
+                barrier_std_ev,
+                temp_range_k,
+                provenance,
+            } = record;
+            put_str(&mut out, id);
+            put_str(&mut out, migrating_species);
+            put_str(&mut out, env_key);
+            for v in [
+                forward_barrier_ev,
+                reverse_barrier_ev,
+                delta_energy_ev,
+                attempt_frequency_hz,
+            ] {
+                put_f64(&mut out, *v);
+            }
+            put_opt(&mut out, reverse_attempt_frequency_hz.as_ref(), |o, v| {
+                put_f64(o, *v)
+            });
+            put_opt(&mut out, barrier_std_ev.as_ref(), |o, v| put_f64(o, *v));
+            put_opt(&mut out, temp_range_k.as_ref(), |o, [lo, hi]| {
+                put_f64(o, *lo);
+                put_f64(o, *hi);
+            });
+            put_opt(&mut out, provenance.as_ref(), |o, p| {
+                let BarrierProvenance {
+                    source_code,
+                    functional,
+                    workflow_id,
+                } = p;
+                put_str(o, source_code);
+                put_opt(o, functional.as_ref(), |o, s| put_str(o, s));
+                put_opt(o, workflow_id.as_ref(), |o, s| put_str(o, s));
+            });
+        }
+        out
+    }
+}
+
+const CANONICAL_TAG: &[u8] = b"okrates.barrier_set.canonical.v1\0";
+
+fn put_len(out: &mut Vec<u8>, len: usize) {
+    out.extend_from_slice(&(len as u64).to_le_bytes());
+}
+
+fn put_str(out: &mut Vec<u8>, s: &str) {
+    put_len(out, s.len());
+    out.extend_from_slice(s.as_bytes());
+}
+
+fn put_f64(out: &mut Vec<u8>, v: f64) {
+    out.extend_from_slice(&v.to_bits().to_le_bytes());
+}
+
+fn put_opt<T>(out: &mut Vec<u8>, value: Option<&T>, put: impl FnOnce(&mut Vec<u8>, &T)) {
+    match value {
+        None => out.push(0),
+        Some(v) => {
+            out.push(1);
+            put(out, v);
+        }
     }
 }
