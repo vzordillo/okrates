@@ -2,6 +2,10 @@
 //! conservation laws, detailed balance against the exact Boltzmann distribution
 //! on a 16-site lattice, and preservation of the random alloy at zero interaction.
 
+// Pinned seeds and expected values were recorded with deprecated seed-only helpers
+// (`random_state`, `random_sites`, `run_replicas`); keeping them keeps those results reproducible.
+#![allow(deprecated)]
+
 use std::collections::HashMap;
 
 use okrates_core::KmcRng;

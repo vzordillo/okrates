@@ -16,7 +16,7 @@ use std::process::exit;
 use std::time::Instant;
 
 use okrates_core::{
-    IncrementalModel, IncrementalSimulation, KmcRng, Simulation, Step,
+    IncrementalModel, IncrementalSimulation, KmcRng, Simulation, Step, StreamRole,
     verify_incremental_step_parity,
 };
 use okrates_models::fecr::Species;
@@ -25,6 +25,11 @@ use okrates_models::fecr_ris::{Defect, DumbbellParams, FeCrRis, FeCrRisParams, F
 use okrates_models::lattice_gas::{LatticeGas, LatticeGasEnergetics, PairRule, SingleSiteRule};
 use okrates_models::lattice_hopping::{LatticeHopping, PeriodicLattice};
 use okrates_models::reaction_network::{ReactionChannel, ReactionNetwork};
+
+/// Cr placement stream, separate from every engine stream (`StreamRole::InitialState`).
+fn placement_rng(seed: u64) -> KmcRng {
+    KmcRng::for_replica(seed, 0, StreamRole::InitialState)
+}
 
 const USAGE: &str = "usage: application_benchmark [--steps <N>] [--reps <R>] [--max-defects <D>] [--cells <nx> <ny> <nz>] [--cr-percent <pct>] [--temperature <K>]";
 
@@ -283,7 +288,7 @@ fn ris_state_with_separated_defects(
     let [lx, ly, lz] = lattice.cells();
     let m = [2 * lx as i64, 2 * ly as i64, 2 * lz as i64];
 
-    let base = model.random_state(cr_count, seed, seed + 1)?;
+    let base = model.random_state_with_rng(cr_count, &mut placement_rng(seed), seed + 1)?;
     let occ: Vec<Species> = base
         .cells()
         .iter()
@@ -465,7 +470,7 @@ fn run_benchmark(args: &Args) -> Result<(), Box<dyn Error>> {
             capacity,
             dumbbell: DumbbellParams::senninger2016_r1(),
         })?;
-        let state = model.random_state(cr_count, 17, 29)?;
+        let state = model.random_state_with_rng(cr_count, &mut placement_rng(17), 29)?;
         let slots = model.slot_count(&state);
         let mut sim = IncrementalSimulation::new(model, state, 42)?;
         let summary = sim.run(args.steps)?;
@@ -525,7 +530,7 @@ fn run_benchmark(args: &Args) -> Result<(), Box<dyn Error>> {
         })?
         .with_barrier_floor_policy(policy);
         let mut occ: Vec<Species> = model
-            .random_state(cr_count, 2026, 1)?
+            .random_state_with_rng(cr_count, &mut placement_rng(2026), 1)?
             .cells()
             .iter()
             .map(|c| match c {

@@ -7,8 +7,8 @@
 use std::env;
 use std::process;
 
-use okrates_core::ensemble::{run_replicas, thread_count};
-use okrates_core::{Simulation, Step};
+use okrates_core::ensemble::thread_count;
+use okrates_core::{KmcRng, Simulation, Step, StreamRole, run_ensemble};
 use okrates_models::bcc::BccLattice;
 use okrates_models::vacancy::{VacancyDiffusion, jump_rate};
 
@@ -43,12 +43,7 @@ fn arguments() -> (usize, u64) {
         },
         None => DEFAULT_SEED_BASE,
     };
-    if args.next().is_some()
-        || u64::try_from(runs - 1)
-            .ok()
-            .and_then(|last| seed_base.checked_add(last))
-            .is_none()
-    {
+    if args.next().is_some() {
         usage();
     }
     (runs, seed_base)
@@ -56,14 +51,14 @@ fn arguments() -> (usize, u64) {
 
 fn estimate_one_run(
     lattice: &BccLattice,
-    seed: u64,
+    rng: KmcRng,
     rate: f64,
     lattice_parameter: f64,
     t_end: f64,
 ) -> (f64, u64) {
     let model = VacancyDiffusion::new(lattice.clone(), rate);
     let state = model.initial_state(0).expect("site zero is in the lattice");
-    let mut sim = Simulation::new(model, state, seed);
+    let mut sim = Simulation::with_rng(model, state, rng);
     let mut samples = [0.0; SAMPLE_COUNT];
     let mut k = 1;
     let mut fired_steps = 0;
@@ -108,12 +103,13 @@ fn main() {
     let mut estimates = Vec::with_capacity(runs);
     let mut total_fired_steps = 0_u64;
 
-    let replicas = run_replicas(seed_base, runs as u64, |_, seed| {
-        estimate_one_run(&lattice, seed, rate, LATTICE_PARAMETER_M, t_end)
-    })
-    .expect("the argument parser rejects seed overflow");
-    for replica in replicas {
-        let (estimate, fired_steps) = replica.value;
+    // Replica `id` draws from the ChaCha12 key `(seed_base, id, Dynamics)`, so ensembles
+    // with different seed bases never repeat each other's trajectories.
+    let replicas = run_ensemble(seed_base, runs as u64, |ctx| {
+        let rng = ctx.rng(StreamRole::Dynamics);
+        estimate_one_run(&lattice, rng, rate, LATTICE_PARAMETER_M, t_end)
+    });
+    for (estimate, fired_steps) in replicas {
         estimates.push(estimate);
         total_fired_steps += fired_steps;
     }

@@ -471,6 +471,16 @@ impl<E: Energetics> FeCrModel<E> {
         })
     }
 
+    /// Random Cr placement drawn from `KmcRng::from_seed(seed)`.
+    ///
+    /// That is the stream `Simulation::new(model, state, seed)` uses for dynamics, so reusing one
+    /// seed for both makes the first draw place the vacancy and also select the first jump.
+    /// Kept unchanged so recorded seeds stay reproducible; new code should use
+    /// [`Self::random_state_with_rng`] with a [`StreamRole::InitialState`](okrates_core::StreamRole) stream.
+    #[deprecated(
+        note = "draws from stream 0 of `seed`, the stream `Simulation::new(.., seed)` uses; pass \
+            `KmcRng::for_replica(seed, 0, StreamRole::InitialState)` to `random_state_with_rng` instead"
+    )]
     pub fn random_state(&self, cr_count: usize, seed: u64) -> Result<FeCrState, FeCrError> {
         let mut rng = KmcRng::from_seed(seed);
         self.random_state_with_rng(cr_count, &mut rng)
@@ -859,6 +869,7 @@ impl fmt::Display for FeCrError {
 impl Error for FeCrError {}
 
 #[cfg(test)]
+#[allow(deprecated)] // Pinned seeds use the seed-only helpers.
 mod tests {
     use super::{Energetics, FeCrError, FeCrJump, FeCrModel, PairEnergetics, Species};
     use crate::bcc::BccLattice;

@@ -159,12 +159,12 @@ Each case starts with the physical model and reference check, shows the library 
 let rate = jump_rate(1e13, 0.65, 800.0)?;
 let t_end = 1000.0 / (8.0 * rate);
 let lattice = BccLattice::new([4, 4, 4])?;
-let replicas = run_replicas(20261117, 2000, |_, seed| {
+let replicas = run_ensemble(20261117, 2000, |ctx| {
     let model = VacancyDiffusion::new(lattice.clone(), rate);
     let state = model.initial_state(0).expect("site 0 is valid");
-    let mut sim = Simulation::new(model, state, seed);
+    let mut sim = Simulation::with_rng(model, state, ctx.rng(StreamRole::Dynamics));
     // Advance across uniform sample times up to t_end and fit R^2 / (6 * t).
-})?;
+});
 ```
 
 ```bash
@@ -173,13 +173,13 @@ cargo run --release -p okrates-models --example vacancy_msd
 
 ```text
 D_theory = 6.605171778304e-11 m^2/s
-d_hat = 6.683048898106e-11 m^2/s
-se = 1.067433630227e-12 m^2/s
-z_score_vs_theory = 0.729573414189
+d_hat = 6.602991299584e-11 m^2/s
+se = 1.018090093031e-12 m^2/s
+z_score_vs_theory = -0.021417345428
 runs = 2000
 ```
 
-**Result.** Across `2,000` independent runs (~`1,000` jumps each), `d_hat` agrees with `r a²` within `0.73` standard errors.
+**Result.** Across `2,000` independent runs (~`1,000` jumps each), `d_hat` agrees with `r a²` within `0.02` standard errors.
 
 <table>
   <tr>

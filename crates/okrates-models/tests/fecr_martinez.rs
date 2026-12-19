@@ -2,6 +2,10 @@
 //! oracle agreement at 0 K and 800 K, local-delta consistency, detailed balance,
 //! absolute rates, barrier floor policies, and validation.
 
+// Pinned seeds and expected values were recorded with deprecated seed-only helpers
+// (`random_state`, `random_sites`, `run_replicas`); keeping them keeps those results reproducible.
+#![allow(deprecated)]
+
 use std::collections::HashSet;
 use std::fs;
 

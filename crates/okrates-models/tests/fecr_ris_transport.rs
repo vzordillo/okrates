@@ -1,5 +1,9 @@
 //! Integration tests for single-defect [`FeCrRis`] transport.
 
+// Pinned seeds and expected values were recorded with deprecated seed-only helpers
+// (`random_state`, `random_sites`, `run_replicas`); keeping them keeps those results reproducible.
+#![allow(deprecated)]
+
 use okrates_core::{
     DirectCatalog, Engine, KmcRng, SampleGrid, SamplingError, Simulation, Step, SumTreeCatalog,
 };

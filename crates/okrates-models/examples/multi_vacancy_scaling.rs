@@ -8,7 +8,7 @@
 use std::error::Error;
 use std::time::Instant;
 
-use okrates_core::{IncrementalSimulation, Simulation};
+use okrates_core::{IncrementalSimulation, KmcRng, Simulation, StreamRole};
 use okrates_models::bcc::BccLattice;
 use okrates_models::multi_vacancy::MultiVacancyDiffusion;
 
@@ -51,7 +51,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     for n in COUNTS.into_iter().filter(|&n| n as u64 <= max_n) {
         let m = 8 * n;
         let steps = (budget / m as u64).max(2000);
-        let sites = model.random_sites(n, 1)?;
+        let mut placement = KmcRng::for_replica(1, 0, StreamRole::InitialState);
+        let sites = model.random_sites_with_rng(n, &mut placement)?;
         let mut direct = Vec::new();
         let mut incremental = Vec::new();
         for rep in 0..REPS {

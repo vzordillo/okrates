@@ -1451,18 +1451,39 @@ impl FeCrRis {
 
     /// A reproducible state of Fe with `cr_count` Cr atoms on shuffled sites and no defects.
     ///
-    /// `seed` drives the shuffle; `run_seed` seeds the creation stream.
+    /// `seed` drives the shuffle through `KmcRng::from_seed(seed)`, the stream
+    /// `IncrementalSimulation::new(.., seed)` uses for dynamics; `run_seed` seeds the creation
+    /// stream. Kept unchanged so recorded seeds stay reproducible; new code should use
+    /// [`Self::random_state_with_rng`].
+    #[deprecated(
+        note = "draws from stream 0 of `seed`, the stream `Simulation::new(.., seed)` uses; pass \
+            `KmcRng::for_replica(seed, 0, StreamRole::InitialState)` to `random_state_with_rng` instead"
+    )]
     pub fn random_state(
         &self,
         cr_count: usize,
         seed: u64,
         run_seed: u64,
     ) -> Result<FeCrRisState, FeCrRisError> {
+        self.random_state_with_rng(cr_count, &mut KmcRng::from_seed(seed), run_seed)
+    }
+
+    /// A state of Fe with `cr_count` Cr atoms shuffled by `rng` and no defects.
+    ///
+    /// `run_seed` seeds the Frenkel-pair creation stream (ChaCha12 stream 1 of `run_seed`).
+    /// Give `rng` a stream of its own, such as
+    /// `KmcRng::for_replica(seed, replica, StreamRole::InitialState)`, so placement shares no
+    /// draws with the engine.
+    pub fn random_state_with_rng(
+        &self,
+        cr_count: usize,
+        rng: &mut KmcRng,
+        run_seed: u64,
+    ) -> Result<FeCrRisState, FeCrRisError> {
         let n = self.lattice.site_count();
         if cr_count > n {
             return Err(FeCrRisError::TooManyAtoms);
         }
-        let mut rng = KmcRng::from_seed(seed);
         let mut order: Vec<usize> = (0..n).collect();
         for i in 0..cr_count {
             let j = i + ((rng.open01() * (n - i) as f64) as usize).min(n - i - 1);
@@ -3381,6 +3402,7 @@ impl FeCrRis {
 }
 
 #[cfg(test)]
+#[allow(deprecated)] // Pinned seeds use the seed-only helpers.
 mod tests {
     use super::{
         AXES, BccLattice, Checkpointable, DISPLACEMENTS, DUMBBELL_JUMPS, DUMBBELL_SITE_TYPES,

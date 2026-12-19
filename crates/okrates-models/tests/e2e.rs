@@ -99,14 +99,14 @@ fn vacancy_msd_small() {
          r = 8.038596403012e8 s^-1\n\
          T_end = 1.554997834612e-7 s\n\
          D_theory = 6.605171778304e-11 m^2/s\n\
-         d_hat = 4.072503011674e-11 m^2/s\n\
-         se = 1.563969594909e-11 m^2/s\n\
-         CI_95 = [1.007178932736e-11, 7.137827090612e-11] m^2/s\n\
-         z_score_vs_theory = -1.619384913156\n\
-         relative_error = 3.834372294372e-1\n\
+         d_hat = 6.388416346852e-11 m^2/s\n\
+         se = 3.082756353273e-11 m^2/s\n\
+         CI_95 = [3.463249213257e-12, 1.243050777238e-10] m^2/s\n\
+         z_score_vs_theory = -0.070312216281\n\
+         relative_error = 3.281601731602e-2\n\
          runs = 4\n\
          seed_base = 7\n\
-         total_fired_steps = 3988\n"
+         total_fired_steps = 4004\n"
     );
     assert!(stderr.starts_with("threads = "), "stderr: {stderr}");
 }
@@ -117,9 +117,16 @@ fn vacancy_msd_bad_arguments() {
     assert_usage_error(example("vacancy_msd").arg("1"), usage);
     assert_usage_error(example("vacancy_msd").args(["4", "x"]), usage);
     assert_usage_error(example("vacancy_msd").args(["4", "7", "1"]), usage);
-    assert_usage_error(
-        example("vacancy_msd").args(["4", &u64::MAX.to_string()]),
-        usage,
+}
+
+#[test]
+fn vacancy_msd_accepts_the_largest_seed_base() {
+    // Replica streams are keyed by `(seed_base, id, role)`, so no seed addition can overflow.
+    let (code, stdout, _) = run(example("vacancy_msd").args(["2", &u64::MAX.to_string()]));
+    assert_eq!(code, 0);
+    assert!(
+        stdout.contains(&format!("seed_base = {}\n", u64::MAX)),
+        "{stdout}"
     );
 }
 

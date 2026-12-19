@@ -127,6 +127,12 @@ impl MultiVacancyDiffusion {
         })
     }
 
+    /// Random vacancy sites drawn from `KmcRng::from_seed(seed)`, the dynamics stream of
+    /// `IncrementalSimulation::new(.., seed)`. Kept so recorded seeds stay reproducible.
+    #[deprecated(
+        note = "draws from stream 0 of `seed`, the stream `Simulation::new(.., seed)` uses; pass \
+            `KmcRng::for_replica(seed, 0, StreamRole::InitialState)` to `random_sites_with_rng` instead"
+    )]
     pub fn random_sites(&self, count: usize, seed: u64) -> Result<Vec<usize>, MultiVacancyError> {
         let mut rng = KmcRng::from_seed(seed);
         self.random_sites_with_rng(count, &mut rng)

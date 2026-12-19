@@ -2,6 +2,11 @@
 //!
 //! Results are collected in replica `id` order (`0..count`) so reductions are
 //! independent of thread count and work-stealing schedule.
+//!
+//! Use [`run_ensemble`]: each replica draws from a ChaCha12 key built from
+//! `(base_seed, id, role)`, so two ensembles with different base seeds share no stream.
+//! The deprecated [`run_replicas`] seeds replica `id` with `base_seed + id`, so ensembles whose
+//! base seeds differ by less than their replica count repeat each other's trajectories.
 
 use std::fmt;
 
@@ -50,6 +55,9 @@ impl fmt::Display for EnsembleError {
 impl std::error::Error for EnsembleError {}
 
 /// Checked additive seed `base_seed + id` (`None` on `u64` overflow).
+#[deprecated(
+    note = "additive seeds overlap between ensembles; use `run_ensemble` and `ReplicaContext::rng`"
+)]
 pub fn replica_seed(base_seed: u64, id: u64) -> Option<u64> {
     base_seed.checked_add(id)
 }
@@ -60,6 +68,15 @@ pub fn thread_count() -> usize {
 }
 
 /// Runs `count` replicas in parallel using additive seed `base_seed + id`.
+///
+/// Additive seeds overlap: `run_replicas(10, 5, f)` and `run_replicas(11, 5, f)` share the
+/// seeds 11 to 14, so four of their five replicas are the same trajectory. Kept unchanged so
+/// results already recorded with it stay reproducible.
+#[deprecated(
+    note = "additive seeds overlap between ensembles with nearby base seeds; use `run_ensemble` \
+            and `ReplicaContext::rng`"
+)]
+#[allow(deprecated)]
 pub fn run_replicas<T, F>(
     base_seed: u64,
     count: u64,
@@ -98,6 +115,7 @@ where
 }
 
 #[cfg(test)]
+#[allow(deprecated)]
 mod tests {
     use super::*;
 
@@ -137,6 +155,24 @@ mod tests {
             assert_eq!(replica.seed, 10 + id);
             assert_eq!(replica.value, (id, 10 + id));
         }
+    }
+
+    #[test]
+    fn nearby_base_seeds_share_no_run_ensemble_stream() {
+        let first = |base: u64| {
+            run_ensemble(base, 5, |ctx| {
+                ctx.rng(StreamRole::Dynamics).open01().to_bits()
+            })
+        };
+        let (a, b) = (first(10), first(11));
+        assert!(a.iter().all(|x| !b.contains(x)));
+        // The additive scheme repeats four of the five replicas.
+        let seeds = |base| run_replicas(base, 5, |_, seed| seed).unwrap();
+        let shared = seeds(10)
+            .iter()
+            .filter(|r| seeds(11).iter().any(|q| q.value == r.value))
+            .count();
+        assert_eq!(shared, 4);
     }
 
     #[test]

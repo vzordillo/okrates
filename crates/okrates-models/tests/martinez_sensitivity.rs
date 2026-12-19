@@ -1,5 +1,9 @@
 //! E4 checks of the `Martinez2012` ln-rate derivatives (`docs/e4-spec.md` section 5).
 
+// Pinned seeds and expected values were recorded with deprecated seed-only helpers
+// (`random_state`, `random_sites`, `run_replicas`); keeping them keeps those results reproducible.
+#![allow(deprecated)]
+
 use okrates_core::sensitivity::RateDerivatives;
 use okrates_models::bcc::BccLattice;
 use okrates_models::fecr::FeCrError;

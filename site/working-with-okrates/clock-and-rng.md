@@ -123,12 +123,14 @@ returned vector does not depend on the number of threads; the tests
 `run_ensemble_is_identical_for_one_and_four_threads` and
 `results_are_identical_for_one_and_four_threads` check this.
 
-`run_replicas(base, count, f)` is the older interface: it calls
+`run_replicas(base, count, f)` is deprecated and kept only so results
+recorded with it stay reproducible. It calls
 `f(id, base + id)` and returns `Replica { id, seed, value }`, checking that
 `base + count − 1` does not overflow (`EnsembleError::SeedOverflow`).
 Its seeds are consecutive integers, so ensembles with nearby base seeds
 reuse each other's seeds (base 10, replica 1 and base 11, replica 0 both
-get seed 11). Prefer `run_ensemble` when ensembles are combined.
+get seed 11), and two such ensembles are partly the same experiment.
+Use `run_ensemble` for new work.
 
 ### Streams inside one model
 

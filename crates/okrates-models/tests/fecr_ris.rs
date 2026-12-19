@@ -2,6 +2,10 @@
 //! jump and creation geometry, recombination, sink absorption, catalog equivalence,
 //! checkpoints, and the dumbbell saddle refit at T (T16).
 
+// Pinned seeds and expected values were recorded with deprecated seed-only helpers
+// (`random_state`, `random_sites`, `run_replicas`); keeping them keeps those results reproducible.
+#![allow(deprecated)]
+
 use std::collections::HashMap;
 use std::fs;
 

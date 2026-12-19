@@ -1,6 +1,10 @@
 //! Validates the Fe–Cr single-vacancy model: detailed balance, barrier bounds,
 //! conservation and equilibrium occupation.
 
+// Pinned seeds and expected values were recorded with deprecated seed-only helpers
+// (`random_state`, `random_sites`, `run_replicas`); keeping them keeps those results reproducible.
+#![allow(deprecated)]
+
 use std::collections::HashMap;
 
 use okrates_core::ensemble::run_replicas;
