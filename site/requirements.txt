@@ -57,7 +57,7 @@ pybtex==0.26.1
 pybtex-docutils==1.0.3
 pydata-sphinx-theme==0.25.0
 pygments==2.21.0
-pyparsing==3.3.3
+pyparsing==3.3.4
 python-dateutil==4.0.0
 pyyaml==6.0.4
 pyzmq==27.3.0
