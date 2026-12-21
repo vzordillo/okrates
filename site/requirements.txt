@@ -31,7 +31,7 @@ jupyter-core==5.9.1
 kiwisolver==1.5.1
 latexcodec==3.0.1
 lazy-importer==0.1.0
-linkify-it-py==2.2.0
+linkify-it-py==2.2.2
 markdown-it-py==4.3.0
 markupsafe==3.0.4
 matplotlib==3.11.2
