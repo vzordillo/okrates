@@ -37,15 +37,16 @@ pub trait CatalogBackend<M: Model>: Sized {
     ) -> Result<M::Event, SimError<M::Error>>;
 }
 
-/// Linear-scan event catalog rebuilt on each step (`O(M)` per step).
+/// Direct event catalog rebuilt on each step (`O(M)` build, `O(log M)` selection).
 ///
-/// Accumulates rates sequentially in IEEE-754 `f64`; positive channels below half an ULP
-/// of the running partial sum (with exact half-ULP ties rounded to even) may fail to advance
-/// the cumulative bracket, making selection order-dependent across extreme rate ratios.
+/// Accumulates rates sequentially into a cumulative prefix table in IEEE-754 `f64`; positive
+/// channels below half an ULP of the running partial sum (with exact half-ULP ties rounded to
+/// even) may fail to advance the cumulative bracket, making selection order-dependent across
+/// extreme rate ratios.
 #[derive(Clone, Debug)]
 pub struct DirectCatalog<E> {
     events: Vec<E>,
-    rates: Vec<Rate>,
+    prefix: Vec<f64>,
 }
 
 impl<E> Default for DirectCatalog<E> {
@@ -58,7 +59,7 @@ impl<E> DirectCatalog<E> {
     pub fn new() -> Self {
         Self {
             events: Vec::new(),
-            rates: Vec::new(),
+            prefix: Vec::new(),
         }
     }
 
@@ -72,22 +73,18 @@ impl<E> DirectCatalog<E> {
 
     pub fn allocated_bytes(&self) -> usize {
         self.events.capacity() * std::mem::size_of::<E>()
-            + self.rates.capacity() * std::mem::size_of::<Rate>()
+            + self.prefix.capacity() * std::mem::size_of::<f64>()
     }
 }
 
-pub(crate) fn direct_select(rates: &[Rate], total: f64, u: f64) -> usize {
+pub(crate) fn direct_select(prefix: &[f64], total: f64, u: f64) -> usize {
     let target = u * total;
-    let mut acc = 0.0;
-    for (i, rate) in rates.iter().enumerate() {
-        acc += rate.get();
-        if target < acc {
-            return i;
-        }
-    }
-    // Identical summation order guarantees `acc == total`; fallback handles `target == total` rounding
-    // and returns `0` on an empty slice so `apply_and_update` reports `InvalidSlot`.
-    rates.len().saturating_sub(1)
+    // `prefix` is non-decreasing and finite; comparing `partial_cmp != Some(Less)` preserves
+    // exact parity with `if target < acc { return i; }`, including sub-ULP plateaus, `±inf`,
+    // and `NaN` (where `partial_cmp` is `None`, falling back to `len - 1`).
+    prefix
+        .partition_point(|&p| target.partial_cmp(&p) != Some(std::cmp::Ordering::Less))
+        .min(prefix.len().saturating_sub(1))
 }
 
 impl<M: Model> CatalogBackend<M> for DirectCatalog<M::Event> {
@@ -103,18 +100,20 @@ impl<M: Model> CatalogBackend<M> for DirectCatalog<M::Event> {
         state: &M::State,
     ) -> Result<Option<f64>, SimError<M::Error>> {
         self.events.clear();
-        self.rates.clear();
+        self.prefix.clear();
 
         let mut validation_error = None;
         let mut index = 0;
-        let (events, rates) = (&mut self.events, &mut self.rates);
+        let mut total = 0.0;
+        let (events, prefix) = (&mut self.events, &mut self.prefix);
         model.enumerate_events(state, &mut |event, value| {
             let event_index = index;
             index += 1;
             match Rate::new(value) {
                 Ok(rate) if !rate.is_zero() => {
+                    total += rate.get();
                     events.push(event);
-                    rates.push(rate);
+                    prefix.push(total);
                 }
                 Ok(_) => {}
                 Err(source) => {
@@ -129,17 +128,12 @@ impl<M: Model> CatalogBackend<M> for DirectCatalog<M::Event> {
         });
         if let Some(error) = validation_error {
             self.events.clear();
-            self.rates.clear();
+            self.prefix.clear();
             return Err(error);
-        }
-
-        let mut total = 0.0;
-        for rate in &self.rates {
-            total += rate.get();
         }
         if !total.is_finite() {
             self.events.clear();
-            self.rates.clear();
+            self.prefix.clear();
             return Err(SimError::TotalRateNotFinite);
         }
         if self.events.is_empty() {
@@ -149,7 +143,7 @@ impl<M: Model> CatalogBackend<M> for DirectCatalog<M::Event> {
     }
 
     fn select(&self, u: f64, total: f64) -> Self::Selection {
-        direct_select(&self.rates, total, u)
+        direct_select(&self.prefix, total, u)
     }
 
     fn apply_and_update(
@@ -166,7 +160,7 @@ impl<M: Model> CatalogBackend<M> for DirectCatalog<M::Event> {
         model.apply(state, event_ref).map_err(SimError::Model)?;
         let event = self.events.swap_remove(selection);
         self.events.clear();
-        self.rates.clear();
+        self.prefix.clear();
         Ok(event)
     }
 }
@@ -286,7 +280,12 @@ impl<M: IncrementalModel> CatalogBackend<M> for SumTreeCatalog {
                 }
             };
             match Rate::new(model.slot_rate(state, affected)) {
-                Ok(rate) => self.staged.push((affected, prev, rate.get())),
+                Ok(rate) => {
+                    let rate = rate.get();
+                    if rate != prev {
+                        self.staged.push((affected, prev, rate));
+                    }
+                }
                 Err(source) => {
                     model.undo(state, undo);
                     return Err(SimError::InvalidRate {
@@ -297,37 +296,9 @@ impl<M: IncrementalModel> CatalogBackend<M> for SumTreeCatalog {
             }
         }
 
-        // Apply non-increasing updates before increases so intermediate totals never overflow.
-        for (i, &(affected, prev, rate)) in self.staged.iter().enumerate() {
-            if rate <= prev
-                && let Err(err) = self.tree.try_set(affected, rate)
-            {
-                for &(prev_slot, prev_rate, r) in self.staged[..i].iter().rev() {
-                    if r <= prev_rate {
-                        let _ = self.tree.try_set(prev_slot, prev_rate);
-                    }
-                }
-                model.undo(state, undo);
-                return Err(map_slot_error(err));
-            }
-        }
-        for (i, &(affected, prev, rate)) in self.staged.iter().enumerate() {
-            if rate > prev
-                && let Err(err) = self.tree.try_set(affected, rate)
-            {
-                for &(prev_slot, prev_rate, r) in self.staged[..i].iter().rev() {
-                    if r > prev_rate {
-                        let _ = self.tree.try_set(prev_slot, prev_rate);
-                    }
-                }
-                for &(prev_slot, prev_rate, r) in self.staged.iter().rev() {
-                    if r <= prev_rate {
-                        let _ = self.tree.try_set(prev_slot, prev_rate);
-                    }
-                }
-                model.undo(state, undo);
-                return Err(map_slot_error(err));
-            }
+        if let Err(err) = self.tree.apply_staged(&self.staged) {
+            model.undo(state, undo);
+            return Err(map_slot_error(err));
         }
         Ok(event)
     }
@@ -442,7 +413,7 @@ impl<M: Model, C: CatalogBackend<M>> Engine<M, C> {
             .checked_add(1)
             .ok_or(SimError::StepCounterOverflow)?;
 
-        let rng_state = self.rng.export_state();
+        let rng_word_pos = self.rng.word_pos();
         let u1 = self.rng.open01();
         let selection = self.catalog.select(u1, total);
         let u2 = self.rng.open01();
@@ -450,7 +421,7 @@ impl<M: Model, C: CatalogBackend<M>> Engine<M, C> {
 
         let mut next_clock = self.clock;
         if let Err(err) = next_clock.advance(dt) {
-            self.rng = KmcRng::from_state(rng_state.0, rng_state.1, rng_state.2);
+            self.rng.rewind(rng_word_pos);
             return Err(SimError::Clock(err));
         }
 
@@ -461,7 +432,7 @@ impl<M: Model, C: CatalogBackend<M>> Engine<M, C> {
         {
             Ok(event) => event,
             Err(err) => {
-                self.rng = KmcRng::from_state(rng_state.0, rng_state.1, rng_state.2);
+                self.rng.rewind(rng_word_pos);
                 return Err(err);
             }
         };

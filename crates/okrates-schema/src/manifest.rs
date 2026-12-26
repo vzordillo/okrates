@@ -283,8 +283,10 @@ impl RunManifest {
         Ok(())
     }
 
-    pub fn to_json_pretty(&self) -> Result<String, serde_json::Error> {
-        serde_json::to_string_pretty(self)
+    /// Validates this manifest and serializes it as pretty-printed JSON.
+    pub fn to_json_pretty(&self) -> Result<String, ManifestError> {
+        self.validate()?;
+        Ok(serde_json::to_string_pretty(self)?)
     }
 
     pub fn from_json(json: &str) -> Result<Self, ManifestError> {
@@ -293,8 +295,135 @@ impl RunManifest {
         Ok(parsed)
     }
 
+    /// SHA-256 of the compact `serde_json` text of this manifest.
+    ///
+    /// This skips [`Self::validate`] and depends on how `serde_json` formats floats, so a
+    /// dependency update can change it for the same fields. Kept to check manifests written before
+    /// [`Self::canonical_sha256`] existed.
+    #[deprecated(
+        note = "skips validation and depends on serde_json float formatting; use `canonical_sha256`, \
+                which validates and hashes a fixed binary encoding"
+    )]
     pub fn manifest_sha256(&self) -> Result<String, serde_json::Error> {
         let canonical = serde_json::to_vec(self)?;
         Ok(sha256_hex(&canonical))
+    }
+
+    /// Lowercase hex SHA-256 of [`Self::canonical_bytes`].
+    ///
+    /// Validates the manifest first and depends only on field values, not on any serializer.
+    pub fn canonical_sha256(&self) -> Result<String, ManifestError> {
+        Ok(sha256_hex(&self.canonical_bytes()?))
+    }
+
+    /// Validated fixed binary encoding hashed by [`Self::canonical_sha256`] (layout version 1).
+    ///
+    /// Calls [`Self::validate`] first. Starts with the tag `okrates.run_manifest.canonical.v1\0`,
+    /// then every field in declaration order: `u32` and `u64` (including `usize`) little-endian,
+    /// `bool` as `0` or `1`, `f64` as its IEEE-754 bit pattern (little-endian, so `-0.0` and
+    /// `0.0` differ), strings as a `u64` byte length and UTF-8 bytes, `BTreeMap` entries as a
+    /// `u64` count followed by `(key, value)` pairs in ascending key order, and options as `0` or
+    /// `1` followed by the value. Adding a field to [`RunManifest`], [`RngPolicy`], [`Conditions`],
+    /// or [`EstimatorSpec`] does not compile until it is encoded here, and must come with a new
+    /// layout version.
+    pub fn canonical_bytes(&self) -> Result<Vec<u8>, ManifestError> {
+        self.validate()?;
+        let Self {
+            schema_version,
+            crate_version,
+            git_sha,
+            git_dirty,
+            build_target,
+            reproducibility_tier,
+            model_id,
+            params_sha256,
+            barrier_set_sha256,
+            parent_checkpoint_sha256,
+            catalog_backend,
+            rng,
+            conditions,
+            estimator,
+        } = self;
+        let mut out = Vec::with_capacity(512);
+        out.extend_from_slice(CANONICAL_TAG);
+        out.extend_from_slice(&schema_version.to_le_bytes());
+        put_str(&mut out, crate_version);
+        put_str(&mut out, git_sha);
+        put_opt(&mut out, git_dirty.as_ref(), |o, &b| o.push(u8::from(b)));
+        put_opt(&mut out, build_target.as_ref(), |o, s| put_str(o, s));
+        put_str(&mut out, reproducibility_tier);
+        put_str(&mut out, model_id);
+        put_str(&mut out, params_sha256);
+        put_opt(&mut out, barrier_set_sha256.as_ref(), |o, s| put_str(o, s));
+        put_opt(&mut out, parent_checkpoint_sha256.as_ref(), |o, s| {
+            put_str(o, s)
+        });
+        put_str(&mut out, catalog_backend);
+        let RngPolicy {
+            algorithm,
+            base_seed,
+            stream_policy,
+        } = rng;
+        put_str(&mut out, algorithm);
+        out.extend_from_slice(&base_seed.to_le_bytes());
+        put_str(&mut out, stream_policy);
+        let Conditions {
+            cells,
+            lattice_parameter,
+            temperature_k,
+            composition,
+        } = conditions;
+        for &c in cells {
+            put_len(&mut out, c);
+        }
+        put_f64(&mut out, *lattice_parameter);
+        put_f64(&mut out, *temperature_k);
+        put_len(&mut out, composition.len());
+        for (species, &count) in composition {
+            put_str(&mut out, species);
+            put_len(&mut out, count);
+        }
+        put_opt(&mut out, estimator.as_ref(), |o, est| {
+            let EstimatorSpec {
+                fit_method,
+                t_equil,
+                t_end,
+                sample_count,
+                replicas,
+                anneal_sweeps,
+            } = est;
+            put_str(o, fit_method);
+            put_f64(o, *t_equil);
+            put_f64(o, *t_end);
+            put_len(o, *sample_count);
+            o.extend_from_slice(&replicas.to_le_bytes());
+            o.extend_from_slice(&anneal_sweeps.to_le_bytes());
+        });
+        Ok(out)
+    }
+}
+
+const CANONICAL_TAG: &[u8] = b"okrates.run_manifest.canonical.v1\0";
+
+fn put_len(out: &mut Vec<u8>, len: usize) {
+    out.extend_from_slice(&(len as u64).to_le_bytes());
+}
+
+fn put_str(out: &mut Vec<u8>, s: &str) {
+    put_len(out, s.len());
+    out.extend_from_slice(s.as_bytes());
+}
+
+fn put_f64(out: &mut Vec<u8>, v: f64) {
+    out.extend_from_slice(&v.to_bits().to_le_bytes());
+}
+
+fn put_opt<T>(out: &mut Vec<u8>, value: Option<&T>, put: impl FnOnce(&mut Vec<u8>, &T)) {
+    match value {
+        None => out.push(0),
+        Some(v) => {
+            out.push(1);
+            put(out, v);
+        }
     }
 }

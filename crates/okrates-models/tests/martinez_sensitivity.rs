@@ -1,5 +1,9 @@
 //! E4 checks of the `Martinez2012` ln-rate derivatives (`docs/e4-spec.md` section 5).
 
+// Pinned seeds and expected values were recorded with deprecated seed-only helpers
+// (`random_state`, `random_sites`, `run_replicas`); keeping them keeps those results reproducible.
+#![allow(deprecated)]
+
 use okrates_core::sensitivity::RateDerivatives;
 use okrates_models::bcc::BccLattice;
 use okrates_models::fecr::FeCrError;
@@ -393,6 +397,151 @@ fn f5_finite_differences_match_likelihood_ratio() {
                     z.abs()
                 );
             }
+        }
+    }
+}
+
+/// A step `delta` that is not finite and positive, or a finite estimate that overflows (tiny
+/// subnormal `delta`), gives NaN value and SE instead of 0 or infinity.
+#[test]
+fn paired_jackknife_rejects_invalid_steps() {
+    let one = [1.0, 1.0];
+    let (plus, minus) = ([2.0, 3.0], [1.0, 1.5]);
+    for delta in [
+        0.0,
+        -0.0,
+        -0.5,
+        f64::NAN,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        1e-320,
+    ] {
+        let fd = paired_fd_ln_ratio(&plus, &one, &minus, &one, delta);
+        assert!(fd.value.is_nan() && fd.se.is_nan(), "delta {delta}: {fd:?}");
+    }
+    let fd = paired_fd_ln_ratio(&plus, &one, &minus, &one, 0.5);
+    assert!((fd.value - 2.0_f64.ln()).abs() < 1e-15 && fd.se.is_finite());
+}
+
+/// Invalid θ index, step, or replica count fails before any ensemble runs (an invalid index
+/// used to panic, the others ran both shifted ensembles first).
+#[test]
+fn fd_sensitivity_rejects_invalid_inputs_before_running() {
+    use okrates_models::fecr_diffusion::TransportError;
+    let config = pure_fe_config(Horizon::Jumps);
+    assert!(matches!(
+        fd_sensitivity(&config, MIGRATION_PARAMETER_COUNT, 0.05),
+        Err(TransportError::Model(FeCrError::ParameterIndex(6)))
+    ));
+    for delta in [0.0, -0.05, f64::NAN, f64::INFINITY] {
+        assert!(
+            matches!(
+                fd_sensitivity(&config, 0, delta),
+                Err(TransportError::Model(FeCrError::FiniteDifferenceStep(d))) if d.to_bits() == delta.to_bits()
+            ),
+            "delta {delta}"
+        );
+    }
+    let mut single = config;
+    single.replicas = 1;
+    assert!(matches!(
+        fd_sensitivity(&single, 0, 0.05),
+        Err(TransportError::InsufficientReplicas(1))
+    ));
+}
+
+#[test]
+fn ln_rate_derivatives_returns_nan_for_strict_floored_and_zero_kt() {
+    use okrates_core::sensitivity::RateDerivatives;
+    use okrates_models::fecr::FeCrJump;
+    use okrates_models::fecr_martinez::{BarrierFloorPolicy, params};
+
+    let lat = BccLattice::new([6, 6, 6]).unwrap();
+    let helper = FeCrModel::new(
+        lat.clone(),
+        Martinez2012::new(800.0).unwrap(),
+        params::NU_FE,
+        800.0,
+    )
+    .unwrap();
+    let state = helper.random_state(43, 19).unwrap();
+    let occ = state.occupancy();
+    let v = state.vacancy();
+
+    let strict = Martinez2012::with_policy(
+        800.0,
+        params::NU_FE,
+        params::NU_CR,
+        BarrierFloorPolicy::Strict,
+    )
+    .unwrap()
+    .with_saddle_shift(-0.30);
+    let floored_dir = (0..8)
+        .find(|&d| {
+            let a = lat.neighbor(v, d);
+            strict.is_raw_barrier_floored(&lat, occ, v, a)
+        })
+        .expect("saddle shift -0.30 must produce a floored jump");
+    let atom = lat.neighbor(v, floored_dir);
+    assert!(strict.barrier(&lat, occ, v, atom).is_nan());
+
+    let mut out = [0.0; MIGRATION_PARAMETER_COUNT];
+    assert!(!strict.ln_rate_derivatives(&lat, occ, v, atom, &mut out));
+    assert!(out.iter().all(|x| x.is_nan()), "strict floored: {out:?}");
+
+    let strict_model = FeCrModel::new(lat.clone(), strict, params::NU_FE, 800.0).unwrap();
+    let mut model_out = [0.0; MIGRATION_PARAMETER_COUNT];
+    RateDerivatives::ln_rate_derivatives(
+        &strict_model,
+        &state,
+        &FeCrJump {
+            direction: floored_dir,
+        },
+        &mut model_out,
+    );
+    assert!(
+        model_out.iter().all(|x| x.is_nan()),
+        "strict model trait derivatives: {model_out:?}"
+    );
+
+    // Unfloored jump under Strict still evaluates finite analytical derivatives.
+    let strict_unshifted = Martinez2012::with_policy(
+        800.0,
+        params::NU_FE,
+        params::NU_CR,
+        BarrierFloorPolicy::Strict,
+    )
+    .unwrap();
+    let unfloored_atom = (0..8)
+        .map(|d| lat.neighbor(v, d))
+        .find(|&a| !strict_unshifted.is_raw_barrier_floored(&lat, occ, v, a))
+        .expect("unshifted state must have an unfloored jump");
+    let mut ok_out = [f64::NAN; MIGRATION_PARAMETER_COUNT];
+    assert!(!strict_unshifted.ln_rate_derivatives(&lat, occ, v, unfloored_atom, &mut ok_out));
+    assert!(ok_out.iter().all(|x| x.is_finite()), "{ok_out:?}");
+
+    // At T == 0 K and subnormal T where 6 * k_B * T == 0, ln_rate_derivatives writes NaN and returns false.
+    for zero_kt_t in [0.0, 1.0e-320] {
+        for policy in [
+            BarrierFloorPolicy::SymmetricFloor,
+            BarrierFloorPolicy::Unfloored,
+            BarrierFloorPolicy::Strict,
+        ] {
+            let cold =
+                Martinez2012::with_policy(zero_kt_t, params::NU_FE, params::NU_CR, policy).unwrap();
+            let mut cold_out = [0.0; MIGRATION_PARAMETER_COUNT];
+            assert!(!cold.ln_rate_derivatives(&lat, occ, v, atom, &mut cold_out));
+            assert!(
+                cold_out.iter().all(|x| x.is_nan()),
+                "T={zero_kt_t} policy={policy:?}: {cold_out:?}"
+            );
+            let cold_shifted = cold.with_saddle_shift(-0.30);
+            let mut cold_fl_out = [0.0; MIGRATION_PARAMETER_COUNT];
+            assert!(!cold_shifted.ln_rate_derivatives(&lat, occ, v, atom, &mut cold_fl_out));
+            assert!(
+                cold_fl_out.iter().all(|x| x.is_nan()),
+                "shifted T={zero_kt_t} policy={policy:?}: {cold_fl_out:?}"
+            );
         }
     }
 }

@@ -25,6 +25,71 @@ pub const SECOND_DISPLACEMENTS: [[i64; 3]; 6] = [
     [0, 0, 2],
 ];
 
+const fn contains_offset(list: &[[i64; 3]], target: [i64; 3]) -> bool {
+    let mut i = 0;
+    while i < list.len() {
+        let item = list[i];
+        if item[0] == target[0] && item[1] == target[1] && item[2] == target[2] {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+const fn build_saddle_site_indices() -> [([u8; 3], [u8; 3]); 8] {
+    let mut table = [([0_u8; 3], [0_u8; 3]); 8];
+    let mut dir = 0;
+    while dir < 8 {
+        let d = DISPLACEMENTS[dir];
+        let mut nb = [0_u8; 3];
+        let mut n_nb = 0;
+        let mut i = 0;
+        while i < DISPLACEMENTS.len() {
+            let u = DISPLACEMENTS[i];
+            let diff = [u[0] - d[0], u[1] - d[1], u[2] - d[2]];
+            if contains_offset(&SECOND_DISPLACEMENTS, diff) {
+                if n_nb >= 3 {
+                    panic!("each 1NN jump has 3 1NN-of-a saddle sites");
+                }
+                nb[n_nb] = i as u8;
+                n_nb += 1;
+            }
+            i += 1;
+        }
+        if n_nb != 3 {
+            panic!("each 1NN jump has 3 1NN-of-a saddle sites");
+        }
+
+        let mut sn = [0_u8; 3];
+        let mut n_sn = 0;
+        let mut j = 0;
+        while j < SECOND_DISPLACEMENTS.len() {
+            let s = SECOND_DISPLACEMENTS[j];
+            let diff = [s[0] - d[0], s[1] - d[1], s[2] - d[2]];
+            if contains_offset(&DISPLACEMENTS, diff) {
+                if n_sn >= 3 {
+                    panic!("each 1NN jump has 3 2NN-of-a saddle sites");
+                }
+                sn[n_sn] = j as u8;
+                n_sn += 1;
+            }
+            j += 1;
+        }
+        if n_sn != 3 {
+            panic!("each 1NN jump has 3 2NN-of-a saddle sites");
+        }
+        table[dir] = (nb, sn);
+        dir += 1;
+    }
+    table
+}
+
+/// For jump direction `dir` (`a -> b = neighbor(a, dir)`), the ascending indices into
+/// `neighbors(a)` of the 3 sites in `1NN(a) ∩ 2NN(b)` and into `second_neighbors(a)` of the 3
+/// sites in `2NN(a) ∩ 1NN(b)` (exact on lattices with at least 3 cells per axis).
+pub(crate) const SADDLE_SITE_INDICES: [([u8; 3], [u8; 3]); 8] = build_saddle_site_indices();
+
 /// Periodic BCC lattice with precomputed 1NN (`8`) and 2NN (`6`) neighbour tables.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BccLattice {

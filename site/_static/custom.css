@@ -20,12 +20,14 @@ html[data-theme="light"] {
   --ok-surface: #f5f6f7; --ok-link: #1d5a86;
   --ok-bar1: #0072b2; --ok-bar2: #b34f00; --ok-bar3: #007a5a;
   --ok-d1: #0072b2; --ok-d2: #d55e00; --ok-d3: #009e73; --ok-d4: #cc79a7; --ok-dneutral: #6b7280;
+  --ok-d2-text: #b34f00; --ok-d3-text: #007a5a;
 }
 html[data-theme="dark"] {
   --ok-bg: #15171a; --ok-ink: #e4e6e9; --ok-muted: #a0a7b2; --ok-rule: #30343b;
   --ok-surface: #1c1f23; --ok-link: #8cbbe0;
   --ok-bar1: #0072b2; --ok-bar2: #b34f00; --ok-bar3: #007a5a;
   --ok-d1: #56b4e9; --ok-d2: #e69f00; --ok-d3: #3fc79b; --ok-d4: #e0a3c6; --ok-dneutral: #8b93a0;
+  --ok-d2-text: #e69f00; --ok-d3-text: #3fc79b;
 }
 html[data-theme] {
   --pst-color-background: var(--ok-bg);
@@ -148,9 +150,9 @@ svg text.ok-rule { fill: var(--ok-rule); }
 svg .ok-d1:is(line, path, polyline) { stroke: var(--ok-d1); }
 svg text.ok-d1 { fill: var(--ok-d1); }
 svg .ok-d2:is(line, path, polyline) { stroke: var(--ok-d2); }
-svg text.ok-d2 { fill: var(--ok-d2); }
+svg text.ok-d2 { fill: var(--ok-d2-text); }
 svg .ok-d3:is(line, path, polyline) { stroke: var(--ok-d3); }
-svg text.ok-d3 { fill: var(--ok-d3); }
+svg text.ok-d3 { fill: var(--ok-d3-text); }
 svg rect.ok-d1 { fill: var(--ok-bar1); }
 svg rect.ok-d2 { fill: var(--ok-bar2); }
 svg rect.ok-d3 { fill: var(--ok-bar3); }
@@ -200,9 +202,9 @@ nav.chapters li > a:hover, nav.chapters a.reference:hover { color: var(--ok-ink)
 /* ---- Phase 1 render review ---- */
 svg text.ok-muted { font: 400 12px var(--ok-sans); fill: var(--ok-muted); stroke: none; }
 figure.ok-figure figcaption { text-align: left; max-width: var(--ok-measure); }
-/* Keep figure text legible on narrow screens: scroll instead of shrinking below 560px. */
+/* Keep figure text legible on narrow screens: scroll instead of shrinking below 480px. */
 figure.ok-figure { overflow-x: auto; }
-figure.ok-figure > svg { min-width: 560px; }
+figure.ok-figure > svg { min-width: 480px; }
 .bd-article table td, .bd-article table th { padding: .4rem .75rem; vertical-align: top; }
 .bd-article table td p { margin: 0; }
 
@@ -241,13 +243,19 @@ html[data-theme="dark"] .bd-content img { border-radius: 0; }
 .bd-article dl dt.sig { white-space: normal; overflow-wrap: anywhere; font-size: .9em; }
 .bd-article dl dt.sig span.pre { white-space: pre-wrap; }
 .ok-noscript { font: .875rem/1.45 var(--ok-sans); color: var(--ok-muted); border-left: 2px solid var(--ok-rule); padding-left: .75rem; }
-/* Scroll cue on figures that scroll below 560 px: shadow at the edge that still has content. */
-figure.ok-figure {
+/* Scroll cue on figures, tables and display equations that scroll horizontally: shadow at the edge that still has content. */
+figure.ok-figure,
+.bd-article .pst-scrollable-table-container,
+.bd-article mjx-container[display="true"] {
   background:
-    linear-gradient(to right, var(--ok-bg) 30%, transparent) left / 2rem 100% no-repeat local,
-    linear-gradient(to left, var(--ok-bg) 30%, transparent) right / 2rem 100% no-repeat local,
+    linear-gradient(to right, var(--ok-bg) 50%, transparent) left / 2rem 100% no-repeat local,
+    linear-gradient(to left, var(--ok-bg) 50%, transparent) right / 2rem 100% no-repeat local,
     radial-gradient(farthest-side at 0 50%, var(--ok-rule), transparent) left / .75rem 100% no-repeat scroll,
     radial-gradient(farthest-side at 100% 50%, var(--ok-rule), transparent) right / .75rem 100% no-repeat scroll;
+}
+@media (max-width: 36rem) {
+  .bd-article div.math { flex-direction: column; align-items: stretch; }
+  .bd-article div.math > span.eqno { align-self: flex-end; margin: 0 0 .15rem; }
 }
 /* Every focusable element shows the same focus ring; the theme removes some. */
 :is(a, button, input, select, textarea, summary, pre, [tabindex]):focus-visible {
@@ -258,5 +266,7 @@ figure.ok-figure {
 figure.ok-figure-narrow { max-width: 24rem; }
 figure.ok-figure-narrow > svg { min-width: 0; }
 
-/* keep code identifiers in tables on one line */
-.bd-article table code { white-space: nowrap !important; word-break: normal !important; overflow-wrap: normal !important; }
+/* keep short key identifiers in the first table column on one line; allow wrapping elsewhere */
+.bd-article table code, .bd-article table code.literal, .bd-article table code span.pre { white-space: pre-wrap; overflow-wrap: break-word; word-break: normal; }
+.bd-article table td:first-child:not(:nth-last-child(n+5)) code,
+.bd-article table td:first-child:not(:nth-last-child(n+5)) code span.pre { white-space: pre-wrap; word-break: normal; overflow-wrap: normal; }

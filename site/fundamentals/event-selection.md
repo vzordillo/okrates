@@ -66,8 +66,9 @@ If $R=0$ the state is absorbing and there is no next event.
 **In okrates.** `Engine::step` draws $v$ and $u$ from the dynamics stream
 of a `KmcRng` (ChaCha12). `open01` maps 52 random bits to the open grid
 $\{(j+\tfrac12)\,2^{-52}\}$, so $u$ is never 0 or 1 and $\ln u$ is always
-finite. The catalog applies {eq}`eq-select-rule`: `DirectCatalog` by a
-linear scan, `SumTreeCatalog` by descending a tree of partial sums (see
+finite. The catalog applies {eq}`eq-select-rule`: `DirectCatalog` by
+accumulating prefix sums in $O(M)$ and binary-searching them in
+$O(\log M)$, `SumTreeCatalog` by descending a tree of partial sums (see
 [algorithms](../algorithms/index.md)). The clock adds $\Delta t$ with
 compensated summation {cite:p}`moller1965,kahan1965`, so that very short
 waits are not lost against a large elapsed time. A state with $R=0$

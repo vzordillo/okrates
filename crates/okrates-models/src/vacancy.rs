@@ -25,8 +25,15 @@ pub fn jump_rate(
     if !temperature_k.is_finite() || temperature_k <= 0.0 {
         return Err(RateParameterError::Temperature(temperature_k));
     }
+    if migration_energy_ev == 0.0 {
+        return Ok(attempt_frequency);
+    }
+    let kt = BOLTZMANN_EV_PER_K * temperature_k;
+    if kt <= 0.0 {
+        return Err(RateParameterError::Underflow);
+    }
 
-    let exponent = -migration_energy_ev / (BOLTZMANN_EV_PER_K * temperature_k);
+    let exponent = -migration_energy_ev / kt;
     let boltzmann = exponent.exp();
     let rate = if boltzmann >= f64::MIN_POSITIVE {
         attempt_frequency * boltzmann
@@ -294,9 +301,8 @@ impl IncrementalModel for VacancyDiffusion {
         VacancyJump { direction: slot }
     }
 
-    fn affected_slots(&self, _state: &Self::State, _event: &Self::Event, out: &mut Vec<usize>) {
-        out.extend(0..8);
-    }
+    /// Slot rates are constant, so no slot needs an update.
+    fn affected_slots(&self, _state: &Self::State, _event: &Self::Event, _out: &mut Vec<usize>) {}
 }
 
 impl Checkpointable for VacancyDiffusion {
@@ -427,6 +433,17 @@ mod tests {
         assert!(deep > 0.0 && ((deep - 2.596_677e-315) / 2.596_677e-315).abs() < 1e-5);
         let rescaled_normal = jump_rate(1.0e30, 0.63, 10.0).unwrap();
         assert!(rescaled_normal >= f64::MIN_POSITIVE && rescaled_normal.is_finite());
+    }
+
+    #[test]
+    fn jump_rate_at_subnormal_temperature() {
+        assert_eq!(BOLTZMANN_EV_PER_K * 1e-320, 0.0);
+        assert_eq!(jump_rate(1e13, 0.0, 1e-320), Ok(1e13));
+        assert_eq!(
+            jump_rate(1e13, 0.1, 1e-320),
+            Err(RateParameterError::Underflow)
+        );
+        assert_eq!(jump_rate(1e13, 0.0, 800.0), Ok(1e13));
     }
 
     #[test]

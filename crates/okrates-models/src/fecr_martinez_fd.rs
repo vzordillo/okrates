@@ -10,7 +10,7 @@
 //! the whole expression: replica `r` is removed from the + and − runs together.
 
 use crate::bcc::BccLattice;
-use crate::fecr::FeCrModel;
+use crate::fecr::{FeCrError, FeCrModel};
 use crate::fecr_diffusion::{TransportError, run_composition};
 use crate::fecr_martinez::{MIGRATION_PARAMETER_COUNT, Martinez2012, params};
 use crate::vacancy::BOLTZMANN_EV_PER_K;
@@ -176,9 +176,10 @@ pub struct Fd {
 
 /// `[ln(Σnum₊/Σden₊) − ln(Σnum₋/Σden₋)] / (2δ)` with the delete-1 jackknife SE over replicas,
 /// where replica `r` of the + and − runs is deleted together. Ratio of means, so for `den = 1`
-/// it is the plain mean. Returns NaN (value and SE) if the inputs differ in length, hold fewer
-/// than two replicas, or any of the four means, over all replicas or over any delete-1 subset,
-/// is not positive and finite.
+/// it is the plain mean. Returns NaN (value and SE) if `delta` is not finite and positive, the
+/// inputs differ in length, hold fewer than two replicas, any of the four means, over all
+/// replicas or over any delete-1 subset, is not positive and finite, or the estimate or its SE
+/// is not finite.
 pub fn paired_fd_ln_ratio(
     num_plus: &[f64],
     den_plus: &[f64],
@@ -191,7 +192,11 @@ pub fn paired_fd_ln_ratio(
         value: f64::NAN,
         se: f64::NAN,
     };
-    if n < 2 || [den_plus.len(), num_minus.len(), den_minus.len()] != [n; 3] {
+    if !delta.is_finite()
+        || delta <= 0.0
+        || n < 2
+        || [den_plus.len(), num_minus.len(), den_minus.len()] != [n; 3]
+    {
         return nan;
     }
     let sum = |x: &[f64]| x.iter().sum::<f64>();
@@ -220,10 +225,11 @@ pub fn paired_fd_ln_ratio(
     let loo: Vec<f64> = subsets.into_iter().map(fd).collect();
     let mean = sum(&loo) / n as f64;
     let spread: f64 = loo.iter().map(|x| (x - mean).powi(2)).sum();
-    Fd {
-        value,
-        se: ((n - 1) as f64 / n as f64 * spread).sqrt(),
+    let se = ((n - 1) as f64 / n as f64 * spread).sqrt();
+    if !value.is_finite() || !se.is_finite() {
+        return nan;
     }
+    Fd { value, se }
 }
 
 /// Estimates of `∂ln R/∂θ_i` for `R` in [`OBSERVABLE_NAMES`] (D*_Cr terms are NaN without Cr).
@@ -247,11 +253,26 @@ pub struct FdResult {
 }
 
 /// Central finite difference in θ_`theta_index` with step `delta`, + and − runs on the same seeds.
+///
+/// # Errors
+///
+/// Before any run: [`FeCrError::ParameterIndex`] if `theta_index >= MIGRATION_PARAMETER_COUNT`,
+/// [`FeCrError::FiniteDifferenceStep`] if `delta` is not finite and positive, and
+/// [`TransportError::InsufficientReplicas`] if `config.replicas < 2`.
 pub fn fd_sensitivity(
     config: &FdConfig,
     theta_index: usize,
     delta: f64,
 ) -> Result<FdResult, TransportError> {
+    if theta_index >= MIGRATION_PARAMETER_COUNT {
+        return Err(FeCrError::ParameterIndex(theta_index).into());
+    }
+    if !delta.is_finite() || delta <= 0.0 {
+        return Err(FeCrError::FiniteDifferenceStep(delta).into());
+    }
+    if config.replicas < 2 {
+        return Err(TransportError::InsufficientReplicas(config.replicas));
+    }
     let base = Theta::m12();
     let plus = run_shifted(config, &base.shifted(theta_index, delta))?;
     let minus = run_shifted(config, &base.shifted(theta_index, -delta))?;

@@ -3,7 +3,9 @@
 use std::convert::Infallible;
 
 use okrates_core::sensitivity::{RateDerivatives, SensitivityRun, covariance_jackknife};
-use okrates_core::uncertainty::{Propagation, UncertaintyError, first_order, propagate};
+use okrates_core::uncertainty::{
+    Propagation, UncertaintyError, first_order, propagate, try_first_order,
+};
 use okrates_core::{KmcRng, Model, ReplicaContext, StreamRole};
 
 const Z_LIMIT: f64 = 3.0;
@@ -227,4 +229,304 @@ fn u5_id_overflow_is_an_error() {
             replicas
         })
     );
+}
+
+#[test]
+fn u4_first_order_accepts_rank_deficient_and_zero_psd_sigma() {
+    let cov = [vec![1.0, 0.0], vec![0.0, 1.0]];
+    assert_eq!(
+        first_order(&[1.0, 2.0], &[vec![1.0, 1.0], vec![1.0, 1.0]], &cov),
+        (9.0, 2.0)
+    );
+    assert_eq!(
+        first_order(&[3.0, 2.0], &[vec![0.0, 0.0], vec![0.0, 1.0]], &cov),
+        (4.0, 1.0)
+    );
+    assert_eq!(
+        first_order(&[3.0, 2.0], &[vec![0.0, 0.0], vec![0.0, 0.0]], &cov),
+        (0.0, 0.0)
+    );
+    let (q, _) = first_order(
+        &[1.0, -1.0],
+        &[vec![1.0, 1.0], vec![1.0, 1.0 - 1e-13]],
+        &cov,
+    );
+    assert!(q.abs() <= 1e-12);
+}
+
+#[test]
+#[should_panic(expected = "Σ entries must be finite")]
+fn u4_first_order_rejects_inf_diagonal_asymmetric_sigma() {
+    let sigma = [vec![f64::INFINITY, 1.0], vec![0.0, 1.0]];
+    let cov = [vec![0.0, 0.0], vec![0.0, 0.0]];
+    first_order(&[1.0, 1.0], &sigma, &cov);
+}
+
+#[test]
+#[should_panic(expected = "Σ entries must be finite")]
+fn u4_first_order_rejects_nan_diagonal_sigma() {
+    let sigma = [vec![f64::NAN, 0.0], vec![0.0, 1.0]];
+    let cov = [vec![1.0, 0.0], vec![0.0, 1.0]];
+    first_order(&[1.0, 1.0], &sigma, &cov);
+}
+
+#[test]
+#[should_panic(expected = "J entries must be finite")]
+fn u4_first_order_rejects_non_finite_j() {
+    let sigma = [vec![1.0, 0.0], vec![0.0, 1.0]];
+    let cov = [vec![0.0, 0.0], vec![0.0, 0.0]];
+    first_order(&[f64::NAN, 1.0], &sigma, &cov);
+}
+
+#[test]
+#[should_panic(expected = "Cov(Ĵ) entries must be finite")]
+fn u4_first_order_rejects_non_finite_j_cov() {
+    let sigma = [vec![1.0, 0.0], vec![0.0, 1.0]];
+    let cov = [vec![f64::INFINITY, 0.0], vec![0.0, 1.0]];
+    first_order(&[1.0, 1.0], &sigma, &cov);
+}
+
+#[test]
+#[should_panic(expected = "Σ must be positive semi-definite")]
+fn u4_first_order_rejects_indefinite_sigma() {
+    let sigma = [vec![1.0, 2.0], vec![2.0, 1.0]];
+    let cov = [vec![0.0, 0.0], vec![0.0, 0.0]];
+    first_order(&[1.0, -1.0], &sigma, &cov);
+}
+
+#[test]
+#[should_panic(expected = "Σ must be positive semi-definite")]
+fn u4_first_order_rejects_zero_diagonal_indefinite_sigma() {
+    let sigma = [vec![0.0, 1.0], vec![1.0, 0.0]];
+    let cov = [vec![0.0, 0.0], vec![0.0, 0.0]];
+    first_order(&[1.0, -1.0], &sigma, &cov);
+}
+
+#[test]
+#[should_panic(expected = "Σ must be positive semi-definite")]
+fn u4_first_order_rejects_rank_deficient_block_indefinite_sigma() {
+    let sigma = [
+        vec![1.0, 1.0, 0.0],
+        vec![1.0, 1.0, 1.0],
+        vec![0.0, 1.0, 1.0],
+    ];
+    let cov = [
+        vec![0.0, 0.0, 0.0],
+        vec![0.0, 0.0, 0.0],
+        vec![0.0, 0.0, 0.0],
+    ];
+    first_order(&[1.0, -1.0, 1.0], &sigma, &cov);
+}
+
+#[test]
+fn u6_quantiles_propagate_nan_and_handle_extreme_endpoints() {
+    let with_nan = propagate(&[1.0, 2.0, 3.0, f64::NAN], 2, 1, |&x, _| x).unwrap();
+    assert!(with_nan.quantile(0.05).is_nan());
+    assert!(with_nan.quantile(0.5).is_nan());
+    assert!(with_nan.quantile(0.95).is_nan());
+    assert!(with_nan.quantiles().iter().all(|q| q.is_nan()));
+
+    let extreme = propagate(&[-1e308, 1e308, 1e308], 2, 1, |&x, _| x).unwrap();
+    assert_eq!(extreme.quantile(0.0), -1e308);
+    assert_eq!(extreme.quantile(0.25), 0.0);
+    assert_eq!(extreme.quantile(1.0), 1e308);
+    let q_all = extreme.quantiles();
+    assert!(q_all.iter().all(|q| q.is_finite()));
+    for (got, p) in q_all.into_iter().zip([0.05, 0.5, 0.95]) {
+        assert_eq!(got.to_bits(), extreme.quantile(p).to_bits());
+    }
+
+    let with_inf = propagate(&[0.0, 1.0, f64::INFINITY], 2, 1, |&x, _| x).unwrap();
+    assert_eq!(with_inf.quantile(0.0), 0.0);
+    assert_eq!(with_inf.quantile(0.5), 1.0);
+    assert_eq!(with_inf.quantile(0.75), f64::INFINITY);
+    assert_eq!(with_inf.quantile(1.0), f64::INFINITY);
+}
+
+#[test]
+fn u7_centered_mean_and_parameter_variance_avoid_cancellation() {
+    const K: usize = 4_000;
+    // Use exact dyadic offsets around 1e-10 so `1.0 + d` is exact in IEEE-754 f64.
+    let step = 2.0_f64.powi(-36);
+    let offsets: Vec<f64> = (0..K)
+        .map(|i| {
+            let u = KmcRng::for_replica(1234, i as u64, StreamRole::Custom(1)).open01();
+            ((u - 0.5) * 16.0).round() * step
+        })
+        .collect();
+    let prop = propagate(&offsets, 2, 1, |&d, _| 1.0 + d).unwrap();
+    let (mean, se) = prop.mean();
+
+    let mean_off = offsets.iter().sum::<f64>() / K as f64;
+    let var_off = offsets.iter().map(|d| (d - mean_off).powi(2)).sum::<f64>() / (K - 1) as f64;
+    let exact_se = (var_off / K as f64).sqrt();
+    assert!((mean - (1.0 + mean_off)).abs() < 1e-15);
+    let rel = (se - exact_se).abs() / exact_se;
+    assert!(
+        rel < 1e-12,
+        "mean SE cancellation: got={se:e}, exact={exact_se:e}, rel={rel:e}"
+    );
+
+    // Constant per-sample mean with tiny variation in squared_errors around a 1.0 baseline:
+    // V_theta = -mean(e_k), so its delete-one jackknife SE equals SEM(e_k).
+    let step_e = 2.0_f64.powi(-38);
+    let e_offsets: Vec<f64> = (0..K)
+        .map(|i| {
+            let u = KmcRng::for_replica(5678, i as u64, StreamRole::Custom(1)).open01();
+            ((u - 0.5) * 16.0).round() * step_e
+        })
+        .collect();
+    let prop_e = propagate(&e_offsets, 2, 1, |&d, ctx| {
+        // Two replicas ±sqrt(1 + d) have exact sample mean 0.0 and e_k = s_k^2 / 2 ≈ 1 + d.
+        let amp = (1.0 + d).sqrt();
+        if ctx.id.is_multiple_of(2) { amp } else { -amp }
+    })
+    .unwrap();
+    let (v_est, v_se) = prop_e.parameter_variance();
+    let actual_e = prop_e.squared_errors();
+    let mean_ae = actual_e.iter().sum::<f64>() / K as f64;
+    let var_ae = actual_e.iter().map(|e| (e - mean_ae).powi(2)).sum::<f64>() / (K - 1) as f64;
+    let exact_v_se = (var_ae / K as f64).sqrt();
+    assert!((v_est + mean_ae).abs() < 1e-14);
+    let rel_v = (v_se - exact_v_se).abs() / exact_v_se;
+    assert!(
+        rel_v < 1e-9,
+        "parameter_variance SE cancellation: got={v_se:e}, exact={exact_v_se:e}, rel={rel_v:e}"
+    );
+}
+
+#[test]
+fn u8_mixed_scale_arrhenius_sigma_validation() {
+    // Valid mixed-scale Arrhenius covariance: nu_0 [Hz] (var 1e24) coupled with barriers [eV] (var 0.01).
+    let valid_sigma = [
+        vec![1e24, 1e10, 0.0],
+        vec![1e10, 0.01, 0.005],
+        vec![0.0, 0.005, 0.01],
+    ];
+    let j = [1e-12, 10.0, -5.0];
+    let j_cov = [
+        vec![1e-26, 0.0, 0.0],
+        vec![0.0, 1.0, 0.0],
+        vec![0.0, 0.0, 2.0],
+    ];
+    // J^T Sigma J = (1e-12)^2*1e24 + 2*(1e-12)*10*1e10 + 100*0.01 + 2*10*(-5)*0.005 + 25*0.01
+    //             = 1.0 + 0.2 + 1.0 - 0.5 + 0.25 = 1.95
+    // tr(Sigma C) = 1e24*1e-26 + 0.01*1.0 + 0.01*2.0 = 0.01 + 0.01 + 0.02 = 0.04
+    let (q, bias) = try_first_order(&j, &valid_sigma, &j_cov).unwrap();
+    assert!((q - 1.95).abs() < 1e-12, "q={q}");
+    assert!((bias - 0.04).abs() < 1e-15, "bias={bias}");
+    assert_eq!(first_order(&j, &valid_sigma, &j_cov), (q, bias));
+
+    // Extreme subnormal and f64::MAX rank-1 PSD matrices remain overflow/underflow-free.
+    let sub = f64::from_bits(1);
+    assert!(
+        try_first_order(
+            &[1.0, 1.0],
+            &[vec![sub, sub], vec![sub, sub]],
+            &[vec![0.0, 0.0], vec![0.0, 0.0]],
+        )
+        .is_ok()
+    );
+    assert!(
+        try_first_order(
+            &[0.0, 0.0],
+            &[vec![f64::MAX, f64::MAX], vec![f64::MAX, f64::MAX]],
+            &[vec![0.0, 0.0], vec![0.0, 0.0]],
+        )
+        .is_ok()
+    );
+
+    // Invalid 1: mixed-scale impossible correlation rho = 2.0 on barrier block.
+    let bad_corr = [
+        vec![1e24, 0.0, 0.0],
+        vec![0.0, 0.01, 0.02],
+        vec![0.0, 0.02, 0.01],
+    ];
+    let zero3 = [vec![0.0; 3], vec![0.0; 3], vec![0.0; 3]];
+    assert_eq!(
+        try_first_order(&[1e-12, 100.0, -100.0], &bad_corr, &zero3),
+        Err("Σ must be positive semi-definite")
+    );
+
+    // Invalid 2: mixed-scale negative variance on barrier.
+    let bad_neg = [vec![1e24, 0.0], vec![0.0, -0.01]];
+    let zero2 = [vec![0.0; 2], vec![0.0; 2]];
+    assert_eq!(
+        try_first_order(&[1e-12, 100.0], &bad_neg, &zero2),
+        Err("Σ must be positive semi-definite")
+    );
+
+    // Invalid 3: mixed-scale skew-asymmetric barrier block (2e10 << 1e-12 * 1e24).
+    let bad_asym = [
+        vec![1e24, 0.0, 0.0],
+        vec![0.0, 0.01, 1e10],
+        vec![0.0, -1e10, 0.01],
+    ];
+    let j_cov_skew = [
+        vec![0.0, 0.0, 0.0],
+        vec![0.0, 0.0, 0.0],
+        vec![0.0, 1.0, 0.0],
+    ];
+    assert_eq!(
+        try_first_order(&[1e-12, 1.0, 1.0], &bad_asym, &j_cov_skew),
+        Err("Σ must be symmetric")
+    );
+
+    // Zero diagonal with tiny nonzero off-diagonal is indefinite.
+    assert_eq!(
+        try_first_order(&[1.0, 1.0], &[vec![0.0, 2e-6], vec![2e-6, 1.0]], &zero2),
+        Err("Σ must be positive semi-definite")
+    );
+
+    // Zero diagonal with minimum subnormal off-diagonal (`0.5 * 5e-324` underflows to 0.0)
+    // must still be rejected as indefinite.
+    assert_eq!(
+        try_first_order(&[-1e308, 1e10], &[vec![0.0, sub], vec![sub, sub]], &zero2),
+        Err("Σ must be positive semi-definite")
+    );
+}
+
+#[test]
+#[should_panic(expected = "Σ must be positive semi-definite")]
+fn u8_first_order_panics_on_subnormal_zero_diagonal_indefinite_sigma() {
+    let sub = f64::from_bits(1);
+    let sigma = [vec![0.0, sub], vec![sub, sub]];
+    let cov = [vec![0.0; 2], vec![0.0; 2]];
+    first_order(&[-1e308, 1e10], &sigma, &cov);
+}
+
+#[test]
+#[should_panic(expected = "Σ must be positive semi-definite")]
+fn u8_first_order_panics_on_mixed_scale_impossible_correlation() {
+    let sigma = [
+        vec![1e24, 0.0, 0.0],
+        vec![0.0, 0.01, 0.02],
+        vec![0.0, 0.02, 0.01],
+    ];
+    let cov = [vec![0.0; 3], vec![0.0; 3], vec![0.0; 3]];
+    first_order(&[1e-12, 100.0, -100.0], &sigma, &cov);
+}
+
+#[test]
+#[should_panic(expected = "Σ must be positive semi-definite")]
+fn u8_first_order_panics_on_mixed_scale_negative_variance() {
+    let sigma = [vec![1e24, 0.0], vec![0.0, -0.01]];
+    let cov = [vec![0.0; 2], vec![0.0; 2]];
+    first_order(&[1e-12, 100.0], &sigma, &cov);
+}
+
+#[test]
+#[should_panic(expected = "Σ must be symmetric")]
+fn u8_first_order_panics_on_mixed_scale_asymmetry() {
+    let sigma = [
+        vec![1e24, 0.0, 0.0],
+        vec![0.0, 0.01, 1e10],
+        vec![0.0, -1e10, 0.01],
+    ];
+    let cov = [
+        vec![0.0, 0.0, 0.0],
+        vec![0.0, 0.0, 0.0],
+        vec![0.0, 1.0, 0.0],
+    ];
+    first_order(&[1e-12, 1.0, 1.0], &sigma, &cov);
 }

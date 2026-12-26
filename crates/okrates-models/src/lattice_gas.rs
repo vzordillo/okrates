@@ -530,6 +530,8 @@ fn compute_rules_hash(single_rules: &[SingleSiteRule], pair_rules: &[PairRule]) 
     hash
 }
 
+const MAX_INDEXED_SPECIES: usize = 32;
+
 /// Multi-species lattice-gas KMC model supporting adsorption, desorption, diffusion,
 /// lateral interactions, and surface catalytic reactions on an arbitrary [`PeriodicLattice`].
 #[derive(Clone, Debug, PartialEq)]
@@ -542,6 +544,10 @@ pub struct LatticeGas {
     energetics: Option<NormalizedEnergetics>,
     has_pair_interactions: bool,
     site_stride: usize,
+    single_from_ofs: Vec<usize>,
+    single_from_rules: Vec<usize>,
+    pair_from_ofs: Vec<usize>,
+    pair_from_rules: Vec<usize>,
 }
 
 fn validate_optional_species(
@@ -689,6 +695,45 @@ impl LatticeGas {
             .ok_or(LatticeGasError::TooManySlots(usize::MAX))?;
         SumTree::check_len(total_slots).map_err(|_| LatticeGasError::TooManySlots(total_slots))?;
         let rules_hash = compute_rules_hash(&single_rules, &pair_rules);
+        let (single_from_ofs, single_from_rules, pair_from_ofs, pair_from_rules) =
+            if species_count <= MAX_INDEXED_SPECIES {
+                let occ_stride = species_count + 1;
+                let occ_key = |o: Option<usize>| o.map_or(0, |s| s + 1);
+
+                let mut s_buckets = vec![Vec::new(); occ_stride];
+                for (idx, r) in single_rules.iter().enumerate() {
+                    if r.base_rate_hz > 0.0 {
+                        s_buckets[occ_key(r.from)].push(idx);
+                    }
+                }
+                let mut s_ofs = Vec::with_capacity(occ_stride + 1);
+                let mut s_rules = Vec::new();
+                s_ofs.push(0);
+                for b in s_buckets {
+                    s_rules.extend(b);
+                    s_ofs.push(s_rules.len());
+                }
+
+                let pair_keys = occ_stride * occ_stride;
+                let mut p_buckets = vec![Vec::new(); pair_keys];
+                for (idx, r) in pair_rules.iter().enumerate() {
+                    if r.base_rate_hz > 0.0 {
+                        let key = occ_key(r.from.0) * occ_stride + occ_key(r.from.1);
+                        p_buckets[key].push(idx);
+                    }
+                }
+                let mut p_ofs = Vec::with_capacity(pair_keys + 1);
+                let mut p_rules = Vec::new();
+                p_ofs.push(0);
+                for b in p_buckets {
+                    p_rules.extend(b);
+                    p_ofs.push(p_rules.len());
+                }
+
+                (s_ofs, s_rules, p_ofs, p_rules)
+            } else {
+                (Vec::new(), Vec::new(), Vec::new(), Vec::new())
+            };
 
         Ok(Self {
             lattice,
@@ -699,6 +744,10 @@ impl LatticeGas {
             energetics: norm_ener,
             has_pair_interactions,
             site_stride,
+            single_from_ofs,
+            single_from_rules,
+            pair_from_ofs,
+            pair_from_rules,
         })
     }
 
@@ -1161,6 +1210,21 @@ impl LatticeGas {
     }
 
     #[inline]
+    fn active_single_rules(&self, occ_idx: usize) -> &[usize] {
+        let start = self.single_from_ofs[occ_idx];
+        let end = self.single_from_ofs[occ_idx + 1];
+        &self.single_from_rules[start..end]
+    }
+
+    #[inline]
+    fn active_pair_rules(&self, occ_a: usize, occ_b: usize) -> &[usize] {
+        let key = occ_a * (self.species_count + 1) + occ_b;
+        let start = self.pair_from_ofs[key];
+        let end = self.pair_from_ofs[key + 1];
+        &self.pair_from_rules[start..end]
+    }
+
+    #[inline]
     fn push_site_and_incoming_slots(&self, v: usize, out: &mut Vec<usize>) {
         let base = v * self.site_stride;
         out.extend(base..(base + self.site_stride));
@@ -1173,6 +1237,181 @@ impl LatticeGas {
                 out.extend(nb_base..(nb_base + pair_len));
             }
         }
+    }
+
+    fn push_unfiltered_affected(&self, s1: usize, s2_opt: Option<usize>, out: &mut Vec<usize>) {
+        if !self.has_pair_interactions {
+            self.push_site_and_incoming_slots(s1, out);
+            if let Some(s2) = s2_opt
+                && s2 != s1
+            {
+                self.push_site_and_incoming_slots(s2, out);
+            }
+        } else {
+            let hops1 = self.lattice.hops(s1);
+            let near_s1 = |v: usize| v == s1 || hops1.iter().any(|h| h.target == v);
+            self.push_site_and_incoming_slots(s1, out);
+            for (i, hop) in hops1.iter().enumerate() {
+                if hop.target != s1 && !hops1[..i].iter().any(|h| h.target == hop.target) {
+                    self.push_site_and_incoming_slots(hop.target, out);
+                }
+            }
+            if let Some(s2) = s2_opt {
+                if !near_s1(s2) {
+                    self.push_site_and_incoming_slots(s2, out);
+                }
+                let hops2 = self.lattice.hops(s2);
+                for (i, hop) in hops2.iter().enumerate() {
+                    if hop.target != s2
+                        && !near_s1(hop.target)
+                        && !hops2[..i].iter().any(|h| h.target == hop.target)
+                    {
+                        self.push_site_and_incoming_slots(hop.target, out);
+                    }
+                }
+            }
+        }
+    }
+
+    fn try_push_filtered_affected(
+        &self,
+        state: &LatticeGasState,
+        s1: usize,
+        b1: Option<usize>,
+        s2_before: Option<(usize, Option<usize>)>,
+        out: &mut Vec<usize>,
+    ) -> bool {
+        let out_start = out.len();
+        let occ_idx = |occ: Option<usize>| -> Option<usize> {
+            match occ {
+                None => Some(0),
+                Some(s) if s < self.species_count => Some(s + 1),
+                Some(_) => None,
+            }
+        };
+        let after_idx = |site: usize| -> Option<usize> { occ_idx(state.occupants[site]) };
+        let before_idx = |site: usize| -> Option<usize> {
+            if site == s1 {
+                occ_idx(b1)
+            } else if let Some((s2, b2)) = s2_before
+                && site == s2
+            {
+                occ_idx(b2)
+            } else {
+                occ_idx(state.occupants[site])
+            }
+        };
+
+        let mut stack_sites = [0_usize; 64];
+        let mut heap_sites = Vec::new();
+        let max_aff = if self.has_pair_interactions {
+            1 + self.lattice.degree(s1) + s2_before.map_or(0, |(s2, _)| 1 + self.lattice.degree(s2))
+        } else {
+            1 + usize::from(s2_before.is_some())
+        };
+        let use_stack = max_aff <= stack_sites.len();
+        let mut v_len = 0_usize;
+        let mut push_site = |site: usize| {
+            if use_stack {
+                if !stack_sites[..v_len].contains(&site) {
+                    stack_sites[v_len] = site;
+                    v_len += 1;
+                }
+            } else if !heap_sites.contains(&site) {
+                heap_sites.push(site);
+            }
+        };
+        push_site(s1);
+        if self.has_pair_interactions {
+            for hop in self.lattice.hops(s1) {
+                push_site(hop.target);
+            }
+        }
+        if let Some((s2, _)) = s2_before {
+            push_site(s2);
+            if self.has_pair_interactions {
+                for hop in self.lattice.hops(s2) {
+                    push_site(hop.target);
+                }
+            }
+        }
+        let v_aff: &[usize] = if use_stack {
+            &stack_sites[..v_len]
+        } else {
+            &heap_sites
+        };
+
+        let single_len = self.single_rules.len();
+        let pair_len = self.pair_rules.len();
+        let stride = self.site_stride;
+
+        for &v in v_aff {
+            let (Some(bv), Some(av)) = (before_idx(v), after_idx(v)) else {
+                out.truncate(out_start);
+                return false;
+            };
+            let base = v * stride;
+            let v_st = self.lattice.site_type(v);
+            for &r in self.active_single_rules(bv) {
+                if self.single_rules[r]
+                    .site_type
+                    .is_none_or(|req| Some(req) == v_st)
+                {
+                    out.push(base + r);
+                }
+            }
+            if av != bv {
+                for &r in self.active_single_rules(av) {
+                    if self.single_rules[r]
+                        .site_type
+                        .is_none_or(|req| Some(req) == v_st)
+                    {
+                        out.push(base + r);
+                    }
+                }
+            }
+
+            if pair_len > 0 {
+                for (branch, hop) in self.lattice.hops(v).iter().enumerate() {
+                    let u = hop.target;
+                    let (Some(bu), Some(au)) = (before_idx(u), after_idx(u)) else {
+                        out.truncate(out_start);
+                        return false;
+                    };
+                    let pw = hop.pathway;
+                    let edge_base = base + single_len + branch * pair_len;
+                    for &r in self.active_pair_rules(bv, bu) {
+                        if self.pair_rules[r].pathway.is_none_or(|req| req == pw) {
+                            out.push(edge_base + r);
+                        }
+                    }
+                    if (av, au) != (bv, bu) {
+                        for &r in self.active_pair_rules(av, au) {
+                            if self.pair_rules[r].pathway.is_none_or(|req| req == pw) {
+                                out.push(edge_base + r);
+                            }
+                        }
+                    }
+
+                    if !v_aff.contains(&u) {
+                        let nb_base = u * stride + single_len + hop.reverse_branch * pair_len;
+                        for &r in self.active_pair_rules(bu, bv) {
+                            if self.pair_rules[r].pathway.is_none_or(|req| req == pw) {
+                                out.push(nb_base + r);
+                            }
+                        }
+                        if av != bv {
+                            for &r in self.active_pair_rules(au, av) {
+                                if self.pair_rules[r].pathway.is_none_or(|req| req == pw) {
+                                    out.push(nb_base + r);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        true
     }
 }
 
@@ -1448,12 +1687,35 @@ impl IncrementalModel for LatticeGas {
         if self.site_stride == 0 {
             return;
         }
+        if self.check_fast_compatibility(state).is_err() {
+            out.extend(0..self.slot_count(state));
+            return;
+        }
         let site_count = self.lattice.site_count();
-        let (s1, s2_opt) = match *event {
-            LatticeGasEvent::SingleSite { site, .. } if site < site_count => (site, None),
-            LatticeGasEvent::Pair { site, branch, .. } if site < site_count => {
+        let (s1, s2_opt, b1_opt, b2_opt) = match *event {
+            LatticeGasEvent::SingleSite { site, rule } if site < site_count => {
+                let b1 = self
+                    .single_rules
+                    .get(rule)
+                    .filter(|r| state.occupants[site] == r.to)
+                    .map(|r| r.from);
+                (site, None, b1, None)
+            }
+            LatticeGasEvent::Pair { site, branch, rule } if site < site_count => {
                 if let Some(hop) = self.lattice.hops(site).get(branch) {
-                    (site, Some(hop.target))
+                    let target = hop.target;
+                    let before_pair = self
+                        .pair_rules
+                        .get(rule)
+                        .filter(|r| {
+                            site != target
+                                && (state.occupants[site], state.occupants[target]) == r.to
+                        })
+                        .map(|r| r.from);
+                    match before_pair {
+                        Some((f0, f1)) => (site, Some(target), Some(f0), Some(f1)),
+                        None => (site, Some(target), None, None),
+                    }
                 } else {
                     out.extend(0..self.slot_count(state));
                     return;
@@ -1465,24 +1727,20 @@ impl IncrementalModel for LatticeGas {
             }
         };
 
-        if !self.has_pair_interactions {
-            self.push_site_and_incoming_slots(s1, out);
-            if let Some(s2) = s2_opt {
-                self.push_site_and_incoming_slots(s2, out);
+        if !self.single_from_ofs.is_empty()
+            && let Some(b1) = b1_opt
+            && (s2_opt.is_none() || b2_opt.is_some())
+        {
+            if self.try_push_filtered_affected(state, s1, b1, s2_opt.zip(b2_opt), out) {
+                out.sort_unstable();
+                out.dedup();
+                return;
             }
-        } else {
-            self.push_site_and_incoming_slots(s1, out);
-            for hop in self.lattice.hops(s1) {
-                self.push_site_and_incoming_slots(hop.target, out);
-            }
-            if let Some(s2) = s2_opt {
-                self.push_site_and_incoming_slots(s2, out);
-                for hop in self.lattice.hops(s2) {
-                    self.push_site_and_incoming_slots(hop.target, out);
-                }
-            }
+            out.extend(0..self.slot_count(state));
+            return;
         }
 
+        self.push_unfiltered_affected(s1, s2_opt, out);
         out.sort_unstable();
         out.dedup();
     }

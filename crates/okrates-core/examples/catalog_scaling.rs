@@ -136,7 +136,13 @@ where
     ])
 }
 
+const USAGE: &str = "usage: catalog_scaling (env: MAX_M, STEP_BUDGET)";
+
 fn main() -> Result<(), Box<dyn Error>> {
+    if std::env::args_os().len() > 1 {
+        eprintln!("{USAGE}");
+        std::process::exit(2);
+    }
     let max_m = env_u64("MAX_M", u64::MAX);
     let budget = env_u64("STEP_BUDGET", 2_000_000);
     println!(

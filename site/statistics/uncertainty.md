@@ -16,8 +16,10 @@ sample $k$, the sample mean and its squared standard error are
 
 ```{math}
 :label: eq-sample-mean
-m_k = \frac1N \sum_{r=1}^N F_{kr}, \qquad
-e_k = \frac{s_k^2}{N} = \frac{1}{N(N-1)} \sum_{r=1}^N (F_{kr} - m_k)^2 .
+\begin{aligned}
+m_k &= \frac1N \sum_{r=1}^N F_{kr}, \\
+e_k &= \frac{s_k^2}{N} = \frac{1}{N(N-1)} \sum_{r=1}^N (F_{kr} - m_k)^2 .
+\end{aligned}
 ```
 
 The quantity of interest is the variance of the conditional mean
@@ -28,8 +30,10 @@ the unbiased estimate
 
 ```{math}
 :label: eq-parameter-variance
-V_\theta = \frac{1}{K-1} \sum_{k=1}^K (m_k - \bar m)^2 \;-\; \frac1K \sum_{k=1}^K e_k ,
-\qquad \bar m = \frac1K \sum_k m_k .
+\begin{aligned}
+V_\theta &= \frac{1}{K-1} \sum_{k=1}^K (m_k - \bar m)^2 \;-\; \frac1K \sum_{k=1}^K e_k , \\
+\bar m &= \frac1K \sum_k m_k .
+\end{aligned}
 ```
 
 $V_\theta$ is not clipped at zero: a negative value means the parameter
@@ -59,8 +63,10 @@ parameter covariance $\Sigma$,
 \operatorname{Var}[g(\theta)] \approx J^{\mathsf T}\, \Sigma\, J .
 ```
 
-$J$ comes from the likelihood-ratio estimator ({ref}`sensitivity`) and is
-itself noisy, with covariance $C = \operatorname{Cov}(\hat J)$. Plugging the
+$J$ comes from the likelihood-ratio estimator ({ref}`sensitivity`) or from
+central finite differences (such as `fd_sensitivity` and
+`okrates.fecr_martinez_sensitivity`), and is itself noisy, with covariance
+$C = \operatorname{Cov}(\hat J)$. Plugging the
 noisy $\hat J$ into {eq}`eq-first-order` overestimates on average, since
 
 ```{math}
@@ -72,7 +78,14 @@ noisy $\hat J$ into {eq}`eq-first-order` overestimates on average, since
 `first_order(j, sigma, j_cov)` returns both terms side by side,
 $(\hat J^{\mathsf T}\Sigma\hat J,\ \operatorname{tr}(\Sigma C))$, and does
 not subtract the second, so that a reader can see when the noise in $J$
-matters. The Python binding is `okrates.first_order_variance`.
+matters. Both `sigma` and `j_cov` must be $p \times p$ with
+$p = \text{len}(j)$, all entries of `j`, `sigma` and `j_cov` must be
+finite, and `sigma` must be symmetric and positive semi-definite under a
+scale-invariant per-pair symmetry and correlation check ($10^{-12}$
+tolerance); violations panic in `first_order` (`try_first_order` returns
+`Err(&'static str)` instead), while the Python binding
+`okrates.first_order_variance` (which also requires $p \ge 1$) raises
+`ValueError`.
 
 ## Example: a lognormal rate
 

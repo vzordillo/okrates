@@ -122,6 +122,15 @@ struct ReplicaResult {
 
 fn main() {
     let args = parse();
+    if Vec::<Result<ReplicaResult, String>>::new()
+        .try_reserve_exact(args.runs)
+        .is_err()
+    {
+        fail(format!(
+            "cannot allocate ensemble results for {} replicas",
+            args.runs
+        ));
+    }
     let lattice = match args.lattice {
         LatticeKind::Sc => PeriodicLattice::simple_cubic(args.cells, args.lattice_a),
         LatticeKind::Fcc => PeriodicLattice::fcc(args.cells, args.lattice_a),

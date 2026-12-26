@@ -1,5 +1,9 @@
 //! The ensemble runner returns identical results for any thread count.
 
+// Pinned seeds and expected values were recorded with the deprecated `run_replicas`;
+// keeping it here keeps those results reproducible.
+#![allow(deprecated)]
+
 use okrates_core::ensemble::thread_count;
 use okrates_core::reference::GraphRandomWalk;
 use okrates_core::{Replica, Simulation, run_replicas};

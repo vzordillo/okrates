@@ -99,14 +99,14 @@ fn vacancy_msd_small() {
          r = 8.038596403012e8 s^-1\n\
          T_end = 1.554997834612e-7 s\n\
          D_theory = 6.605171778304e-11 m^2/s\n\
-         d_hat = 4.072503011674e-11 m^2/s\n\
-         se = 1.563969594909e-11 m^2/s\n\
-         CI_95 = [1.007178932736e-11, 7.137827090612e-11] m^2/s\n\
-         z_score_vs_theory = -1.619384913156\n\
-         relative_error = 3.834372294372e-1\n\
+         d_hat = 6.388416346852e-11 m^2/s\n\
+         se = 3.082756353273e-11 m^2/s\n\
+         CI_95 = [3.463249213257e-12, 1.243050777238e-10] m^2/s\n\
+         z_score_vs_theory = -0.070312216281\n\
+         relative_error = 3.281601731602e-2\n\
          runs = 4\n\
          seed_base = 7\n\
-         total_fired_steps = 3988\n"
+         total_fired_steps = 4004\n"
     );
     assert!(stderr.starts_with("threads = "), "stderr: {stderr}");
 }
@@ -117,9 +117,25 @@ fn vacancy_msd_bad_arguments() {
     assert_usage_error(example("vacancy_msd").arg("1"), usage);
     assert_usage_error(example("vacancy_msd").args(["4", "x"]), usage);
     assert_usage_error(example("vacancy_msd").args(["4", "7", "1"]), usage);
-    assert_usage_error(
-        example("vacancy_msd").args(["4", &u64::MAX.to_string()]),
-        usage,
+
+    let huge = (1_u64 << 62).to_string();
+    let (code, stdout, stderr) = run(example("vacancy_msd").args([&huge, "7"]));
+    assert_eq!(code, 1, "stderr: {stderr}");
+    assert_eq!(stdout, "");
+    assert_eq!(
+        stderr,
+        format!("error: cannot allocate ensemble results for {huge} replicas\n")
+    );
+}
+
+#[test]
+fn vacancy_msd_accepts_the_largest_seed_base() {
+    // Replica streams are keyed by `(seed_base, id, role)`, so no seed addition can overflow.
+    let (code, stdout, _) = run(example("vacancy_msd").args(["2", &u64::MAX.to_string()]));
+    assert_eq!(code, 0);
+    assert!(
+        stdout.contains(&format!("seed_base = {}\n", u64::MAX)),
+        "{stdout}"
     );
 }
 
@@ -134,12 +150,21 @@ fn fecr_diffusion_small() {
     assert_eq!(stdout, include_str!("data/fecr_diffusion_runs2.txt"));
 }
 
-/// Fast-tier smoke test: the binary starts and rejects a bad `RUNS_F` before any work.
+/// Fast-tier smoke test: the binary starts and rejects unexpected CLI args or a bad `RUNS_F` / `RUNS` before any work.
 #[test]
 fn fecr_diffusion_bad_environment() {
+    let usage = "usage: fecr_diffusion (env: RUNS_F, RUNS, ANNEAL_SWEEPS)";
+    assert_usage_error(example("fecr_diffusion").arg("--help"), usage);
+    assert_usage_error(example("fecr_diffusion").arg("2"), usage);
     assert_usage_error(
         example("fecr_diffusion").env("RUNS_F", "1"),
         "RUNS_F must be an integer >= 2",
+    );
+    assert_usage_error(
+        example("fecr_diffusion")
+            .env("RUNS_F", "2")
+            .env("RUNS", "1"),
+        "RUNS must be an integer >= 2",
     );
 }
 
@@ -164,6 +189,19 @@ fn fecr_diffusion_reports_anneal_allocation_error() {
         stderr.starts_with("error: cannot allocate anneal trace"),
         "stderr: {stderr}"
     );
+
+    let huge = (1_u64 << 62).to_string();
+    for (runs_f, runs) in [(&huge[..], "2"), ("2", &huge[..])] {
+        let (code_r, stdout_r, stderr_r) = run(example("fecr_diffusion")
+            .env("RUNS_F", runs_f)
+            .env("RUNS", runs));
+        assert_eq!(code_r, 1, "stderr: {stderr_r}");
+        assert_eq!(stdout_r, "");
+        assert_eq!(
+            stderr_r,
+            format!("error: cannot allocate ensemble results for {huge} replicas\n")
+        );
+    }
 }
 
 #[test]
@@ -175,9 +213,11 @@ fn fecr_observables_small() {
 
 #[test]
 fn fecr_observables_bad_args() {
+    let usage = "usage: fecr_observables <cr_count> <seed_base> <runs> <anneal_sweeps> (runs >= 2)";
+    assert_usage_error(example("fecr_observables").arg("--help"), usage);
     assert_usage_error(
         example("fecr_observables").args(["22", "7", "1", "0"]),
-        "usage: fecr_observables <cr_count> <seed_base> <runs>=2 <anneal_sweeps>",
+        usage,
     );
 }
 
@@ -261,6 +301,167 @@ fn fecr_ris_pilot_bad_args() {
             usage,
         );
     }
+    for bad_temp in ["0", "-10", "NaN", "inf", "-inf"] {
+        assert_usage_error(
+            example("fecr_ris_pilot").args([
+                "--temperature",
+                bad_temp,
+                "--k0",
+                "1e-3",
+                "--dpa-end",
+                "0.3",
+                "--capacity",
+                "64",
+                "--seed",
+                "7",
+            ]),
+            usage,
+        );
+    }
+    for bad_k0 in ["0", "-1e-3", "inf", "-inf", "NaN"] {
+        assert_usage_error(
+            example("fecr_ris_pilot").args([
+                "--temperature",
+                "773",
+                "--k0",
+                bad_k0,
+                "--dpa-end",
+                "0.3",
+                "--capacity",
+                "64",
+                "--seed",
+                "7",
+            ]),
+            usage,
+        );
+    }
+    for bad_cap in ["0", "1"] {
+        assert_usage_error(
+            example("fecr_ris_pilot").args([
+                "--temperature",
+                "773",
+                "--k0",
+                "1e-3",
+                "--dpa-end",
+                "0.3",
+                "--capacity",
+                bad_cap,
+                "--seed",
+                "7",
+            ]),
+            usage,
+        );
+    }
+    assert_usage_error(
+        example("fecr_ris_pilot").args([
+            "--cells",
+            "0",
+            "6",
+            "6",
+            "--temperature",
+            "773",
+            "--k0",
+            "1e-3",
+            "--dpa-end",
+            "0.3",
+            "--capacity",
+            "64",
+            "--seed",
+            "7",
+        ]),
+        usage,
+    );
+    assert_usage_error(
+        example("fecr_ris_pilot").args([
+            "--temperature",
+            "773",
+            "--k0",
+            "1e-3",
+            "--dpa-end",
+            "0.3",
+            "--capacity",
+            "64",
+            "--seed",
+            "7",
+            "--report-every-steps",
+            "0",
+        ]),
+        usage,
+    );
+    for repeated_bad in [
+        vec![
+            "--temperature",
+            "bad",
+            "--temperature",
+            "773",
+            "--k0",
+            "1e-3",
+            "--dpa-end",
+            "0.3",
+            "--capacity",
+            "64",
+            "--seed",
+            "7",
+        ],
+        vec![
+            "--temperature",
+            "773",
+            "--k0",
+            "bad",
+            "--k0",
+            "1e-3",
+            "--dpa-end",
+            "0.3",
+            "--capacity",
+            "64",
+            "--seed",
+            "7",
+        ],
+        vec![
+            "--temperature",
+            "773",
+            "--k0",
+            "1e-3",
+            "--dpa-end",
+            "bad",
+            "--dpa-end",
+            "0.3",
+            "--capacity",
+            "64",
+            "--seed",
+            "7",
+        ],
+        vec![
+            "--temperature",
+            "773",
+            "--k0",
+            "1e-3",
+            "--dpa-end",
+            "0.3",
+            "--capacity",
+            "bad",
+            "--capacity",
+            "64",
+            "--seed",
+            "7",
+        ],
+        vec![
+            "--temperature",
+            "773",
+            "--k0",
+            "1e-3",
+            "--dpa-end",
+            "0.3",
+            "--capacity",
+            "64",
+            "--seed",
+            "bad",
+            "--seed",
+            "7",
+        ],
+    ] {
+        assert_usage_error(example("fecr_ris_pilot").args(repeated_bad), usage);
+    }
 }
 
 /// About 3.5 s in debug.
@@ -278,9 +479,11 @@ fn fecr_observables_martinez_small() {
 
 #[test]
 fn fecr_observables_martinez_bad_args() {
+    let usage = "usage: fecr_observables_martinez <cr_count> <seed_base> <runs> <anneal_sweeps> (runs >= 2)";
+    assert_usage_error(example("fecr_observables_martinez").arg("--help"), usage);
     assert_usage_error(
         example("fecr_observables_martinez").args(["22", "7", "1", "0"]),
-        "usage: fecr_observables_martinez <cr_count> <seed_base> <runs>=2 <anneal_sweeps>",
+        usage,
     );
 }
 
@@ -301,6 +504,7 @@ fn fecr_martinez_sensitivity_small() {
 fn fecr_martinez_sensitivity_bad_args() {
     let usage = "usage: fecr_martinez_sensitivity <temperature_k> <cr_count> <replicas> <jumps> [<delta_scale>=1] [<seed_base>=8000000] [<theta>=all] [<horizon>=seconds|jumps]";
     assert_usage_error(&mut example("fecr_martinez_sensitivity"), usage);
+    assert_usage_error(example("fecr_martinez_sensitivity").arg("--help"), usage);
     assert_usage_error(
         example("fecr_martinez_sensitivity").args(["909.1", "2", "1", "2e3"]),
         usage,
@@ -310,9 +514,21 @@ fn fecr_martinez_sensitivity_bad_args() {
         usage,
     );
     assert_usage_error(
+        example("fecr_martinez_sensitivity").args(["909.1", "2", "4", "2e3", "1", "7", "0,0"]),
+        usage,
+    );
+    assert_usage_error(
         example("fecr_martinez_sensitivity").args(["909.1", "2", "4", "2e3", "1", "7", "0", "x"]),
         usage,
     );
+
+    let huge = (1_u64 << 62).to_string();
+    for runtime_bad in [["909.1", "500", "4", "2e3"], ["909.1", "2", &huge, "2e3"]] {
+        let (code, stdout, stderr) = run(example("fecr_martinez_sensitivity").args(runtime_bad));
+        assert_eq!(code, 1, "stderr: {stderr}");
+        assert_eq!(stdout, "");
+        assert!(stderr.starts_with("error: "), "stderr: {stderr}");
+    }
 }
 
 #[test]
@@ -342,6 +558,9 @@ fn multi_vacancy_scaling_small() {
 
 #[test]
 fn multi_vacancy_scaling_bad_environment() {
+    let usage = "usage: multi_vacancy_scaling (env: MAX_N, STEP_BUDGET)";
+    assert_usage_error(example("multi_vacancy_scaling").arg("--help"), usage);
+    assert_usage_error(example("multi_vacancy_scaling").arg("4"), usage);
     assert_usage_error(
         example("multi_vacancy_scaling").env("MAX_N", "-1"),
         "MAX_N must be an integer >= 1",
@@ -432,6 +651,34 @@ fn fecr_ris_transport_bad_args() {
             "0",
         ]),
         usage,
+    );
+
+    let huge = (1_u64 << 62).to_string();
+    let (code, stdout, stderr) = run(example("fecr_ris_transport").args([
+        "--defect",
+        "vacancy",
+        "--temperature",
+        "650",
+        "--cr-count",
+        "43",
+        "--runs",
+        &huge,
+        "--t-end",
+        "5e-11",
+        "--samples",
+        "8",
+        "--seed",
+        "7",
+        "--cells",
+        "6",
+        "6",
+        "6",
+    ]));
+    assert_eq!(code, 1, "stderr: {stderr}");
+    assert_eq!(stdout, "");
+    assert!(
+        stderr.contains("cannot allocate ensemble results"),
+        "stderr: {stderr}"
     );
 }
 
@@ -818,6 +1065,18 @@ fn reaction_network_bad_args() {
         stderr.contains("rate constant"),
         "expected rate constant error on stderr, got: {stderr}"
     );
+
+    let huge = (1_u64 << 62).to_string();
+    let mut huge_runs = base;
+    let runs_idx = huge_runs.iter().position(|&a| a == "--runs").unwrap();
+    huge_runs[runs_idx + 1] = &huge;
+    let (code_h, stdout_h, stderr_h) = run(example("reaction_network").args(huge_runs));
+    assert_eq!(code_h, 1, "stderr: {stderr_h}");
+    assert_eq!(stdout_h, "");
+    assert_eq!(
+        stderr_h,
+        format!("error: cannot allocate ensemble results for {huge} replicas\n")
+    );
 }
 
 #[test]
@@ -895,6 +1154,18 @@ fn ionic_diffusion_bad_args() {
     assert_eq!(code, 1, "stderr: {stderr}");
     assert_eq!(stdout, "");
     assert!(stderr.contains("jump rate"), "stderr: {stderr}");
+
+    let huge = (1_u64 << 62).to_string();
+    let mut huge_runs = base;
+    let runs_idx = huge_runs.iter().position(|&a| a == "--runs").unwrap();
+    huge_runs[runs_idx + 1] = &huge;
+    let (code_h, stdout_h, stderr_h) = run(example("ionic_diffusion").args(huge_runs));
+    assert_eq!(code_h, 1, "stderr: {stderr_h}");
+    assert_eq!(stdout_h, "");
+    assert_eq!(
+        stderr_h,
+        format!("error: cannot allocate ensemble results for {huge} replicas\n")
+    );
 }
 
 #[test]
@@ -952,6 +1223,16 @@ fn surface_catalysis_bad_args() {
     assert_eq!(code_p, 1, "stderr: {stderr_p}");
     assert_eq!(stdout_p, "");
     assert!(stderr_p.contains("pressure"), "stderr: {stderr_p}");
+
+    let huge = (1_u64 << 62).to_string();
+    let (code_h, stdout_h, stderr_h) =
+        run(example("surface_catalysis").args(["19", &huge, "0.05", "4", "4", "1.0", "1.0"]));
+    assert_eq!(code_h, 1, "stderr: {stderr_h}");
+    assert_eq!(stdout_h, "");
+    assert_eq!(
+        stderr_h,
+        format!("error: cannot allocate ensemble results for {huge} replicas\n")
+    );
 }
 
 #[test]

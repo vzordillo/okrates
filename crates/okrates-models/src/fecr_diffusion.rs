@@ -533,6 +533,9 @@ pub struct ReplicaRun {
 }
 
 /// Runs `runs` parallel replicas using domain-separated [`StreamRole`] RNG substreams and `config`.
+///
+/// A `runs` count whose result buffer cannot be addressed or allocated is rejected with
+/// [`FeCrError::ReplicaAllocation`] before any replica starts.
 pub fn run_transport<E: Energetics + Clone + Sync>(
     model: &FeCrModel<E>,
     cr_count: usize,
@@ -564,6 +567,10 @@ pub fn run_transport<E: Energetics + Clone + Sync>(
             .try_reserve(additional)
             .map_err(|_| FeCrError::SweepAllocation(anneal_sweeps))?;
     }
+    let replica_count = usize::try_from(runs).map_err(|_| FeCrError::ReplicaAllocation(runs))?;
+    Vec::<ReplicaRun>::new()
+        .try_reserve_exact(replica_count)
+        .map_err(|_| FeCrError::ReplicaAllocation(runs))?;
     let grid = SampleGrid::windowed(config.t_equil, config.t_end, config.sample_count)?;
     let slope_fn: fn(&[f64], &[f64]) -> f64 = match config.fit_method {
         FitMethod::WindowedOls => ols_slope,

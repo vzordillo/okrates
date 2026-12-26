@@ -34,9 +34,9 @@ Fe-Cr vacancy diffusion ensemble (Martinez et al. 2012 energetics)::
 
 Note
 ----
-Fe-Cr radiation-induced segregation (`fecr_ris`), non-BCC periodic ionic
-hopping (`lattice_hopping`), surface lattice-gas catalysis (`lattice_gas`), and
-mass-action reaction networks (`reaction_network`) currently live in the Rust
+Fe-Cr radiation-induced segregation (``fecr_ris``), non-BCC periodic ionic
+hopping (``lattice_hopping``), surface lattice-gas catalysis (``lattice_gas``), and
+mass-action reaction networks (``reaction_network``) currently live in the Rust
 ``okrates-models`` crate and its ``cargo run --example ...`` drivers.
 """
 
@@ -60,7 +60,7 @@ EnergeticsName: TypeAlias = Literal["illustrative", "pair", "martinez2012", "tab
 
 
 class IllustrativeEnergeticsDict(TypedDict):
-    """Symmetric 3x3 pair energies ordered `(Fe, Cr, Vacancy)` on both axes and `(Fe, Cr)` KRA barriers in eV."""
+    """Symmetric 3x3 pair energies ordered ``(Fe, Cr, Vacancy)`` on both axes and ``(Fe, Cr)`` KRA barriers in eV."""
 
     pair_energies_ev: npt.NDArray[np.float64]
     kra_ev: tuple[float, float]
@@ -107,14 +107,14 @@ EnergeticsConfig: TypeAlias = (
 
 @dataclass(frozen=True, slots=True)
 class AnnealConfig:
-    """Pre-dynamics Kawasaki (Phys. Rev. 145, 224 (1966), doi:10.1103/PhysRev.145.224) Metropolis (J. Chem. Phys. 21, 1087 (1953), doi:10.1063/1.1699114) equilibration (`N_Fe + N_Cr` swap proposals per sweep)."""
+    """Pre-dynamics Kawasaki (Phys. Rev. 145, 224 (1966), doi:10.1103/PhysRev.145.224) Metropolis (J. Chem. Phys. 21, 1087 (1953), doi:10.1063/1.1699114) equilibration (``N_Fe + N_Cr`` swap proposals per sweep)."""
 
     sweeps: int = 0
 
 
 @dataclass(frozen=True, slots=True)
 class SamplingConfig:
-    """Trajectory observation window `[t_equil, t_end]` in seconds (`t_equil` defaults to `0.2 * t_end` for `windowed_ols`)."""
+    """Trajectory observation window ``[t_equil, t_end]`` in seconds (``t_equil`` defaults to ``0.2 * t_end`` for ``windowed_ols``)."""
 
     t_end: float
     sample_count: int = 20
@@ -229,7 +229,7 @@ class ManifestConditions:
 
 @dataclass(frozen=True, slots=True)
 class EstimatorSpec:
-    """Trajectory window `[t_equil, t_end]` in seconds, sample/replica counts, and pre-run Kawasaki sweeps."""
+    """Trajectory window ``[t_equil, t_end]`` in seconds, sample/replica counts, and pre-run Kawasaki sweeps."""
 
     fit_method: str
     t_equil: float
@@ -401,17 +401,19 @@ class RunManifest:
 
 @dataclass(frozen=True, slots=True)
 class DiffusionResult:
-    """Fe-Cr transport coefficients (`m^2/s`), correlation factor, and provenance manifest.
+    """Fe-Cr transport coefficients (``m^2/s``), correlation factor, and provenance manifest.
 
-    `D_v` is single-vacancy diffusivity; `D_Fe`, `D_Cr`, `D_all` are species and all-atom
-    tracer diffusivities; `f` is the ratio-of-means correlation factor with delete-1 jackknife
-    standard error `f_se` (Quenouille, J. R. Stat. Soc. B 11, 68 (1949), doi:10.1111/j.2517-6161.1949.tb00023.x; Biometrika 43, 353 (1956), doi:10.1093/biomet/43.3-4.353; Tukey, Ann. Math. Stat. 29, 614 (1958), doi:10.1214/aoms/1177706647).
-    `Lambda` (`Lambda_se`) is the 2x2 symmetric collective Onsager transport matrix ordered
-    `(Fe, Cr)` (`L k_B T Omega / c_v`, `m^2/s`). `window_drift_ratio` is the normalized
-    first- vs second-half slope difference across the sampling window, `mean_final_sro_alpha1`
-    is the mean final Warren–Cowley 1NN short-range order (`None` when `anneal.sweeps == 0`),
-    and `barrier_floor_activations` (`barrier_floor_evaluations`) counts candidate barrier
-    evaluations where `E_saddle - E_initial < max(0, dE)` during neighbor enumeration.
+    ``D_v`` is single-vacancy diffusivity; ``D_Fe``, ``D_Cr``, ``D_all`` are species and all-atom
+    tracer diffusivities; ``f`` is the ratio-of-means correlation factor with delete-1 jackknife
+    standard error ``f_se`` (Quenouille, J. R. Stat. Soc. B 11, 68 (1949), doi:10.1111/j.2517-6161.1949.tb00023.x; Biometrika 43, 353 (1956), doi:10.1093/biomet/43.3-4.353; Tukey, Ann. Math. Stat. 29, 614 (1958), doi:10.1214/aoms/1177706647),
+    and ``D_Cr_over_D_Fe`` (``D_Cr_over_D_Fe_se``) is the paired ratio-of-means tracer diffusivity
+    ratio ``mean(D_Cr) / mean(D_Fe)`` with delete-1 jackknife standard error.
+    ``Lambda`` (``Lambda_se``) is the 2x2 symmetric collective Onsager transport matrix ordered
+    ``(Fe, Cr)`` (``L k_B T Omega / c_v``, ``m^2/s``). ``window_drift_ratio`` is the normalized
+    first- vs second-half slope difference across the sampling window, ``mean_final_sro_alpha1``
+    is the mean final Warren–Cowley 1NN short-range order (``None`` when ``anneal.sweeps == 0``),
+    and ``barrier_floor_activations`` (``barrier_floor_evaluations``) counts candidate barrier
+    evaluations where ``E_saddle - E_initial < max(0, dE)`` during neighbor enumeration.
     """
 
     D_v: float
@@ -436,7 +438,7 @@ class DiffusionResult:
 
     @property
     def barrier_floor_evaluations(self) -> int:
-        """Candidate barrier evaluations where raw < max(0, dE) across neighbor enumeration (alias of barrier_floor_activations, not executed jumps)."""
+        """Candidate barrier evaluations where ``raw < max(0, dE)`` across neighbor enumeration (alias of ``barrier_floor_activations``, not executed jumps)."""
         return self.barrier_floor_activations
 
     def to_dict(self) -> dict[str, float | int | None | npt.NDArray[np.float64]]:
@@ -451,6 +453,8 @@ class DiffusionResult:
             "D_all_se": self.D_all_se,
             "f": self.f,
             "f_se": self.f_se,
+            "D_Cr_over_D_Fe": self.D_Cr_over_D_Fe,
+            "D_Cr_over_D_Fe_se": self.D_Cr_over_D_Fe_se,
             "Lambda": self.Lambda.copy(),
             "Lambda_se": self.Lambda_se.copy(),
             "mean_jumps": self.mean_jumps,
@@ -462,7 +466,7 @@ class DiffusionResult:
 
 @dataclass(frozen=True, slots=True)
 class AnnealResult:
-    """Kawasaki equilibration energy trajectory (eV), Warren–Cowley 1NN `alpha_1` trajectory (Cowley, Phys. Rev. 77, 669 (1950), doi:10.1103/PhysRev.77.669; Warren, 1969), and diagnostics."""
+    """Kawasaki equilibration energy trajectory (eV), Warren–Cowley 1NN ``alpha_1`` trajectory (Cowley, Phys. Rev. 77, 669 (1950), doi:10.1103/PhysRev.77.669; Warren, 1969), and diagnostics."""
 
     energy: npt.NDArray[np.float64]
     sro_alpha1: npt.NDArray[np.float64]
@@ -563,7 +567,7 @@ def jump_rate(
     migration_energy_ev: float,
     temperature_k: float,
 ) -> float:
-    """Compute Arrhenius rate `nu * exp(-E_m / (k_B T))` in `s^-1`."""
+    """Compute Arrhenius rate ``nu * exp(-E_m / (k_B T))`` in ``s^-1``."""
     return _okrates.jump_rate(attempt_frequency, migration_energy_ev, temperature_k)
 
 
@@ -575,7 +579,7 @@ def vacancy_trajectory(
     seed: int,
     steps: int,
 ) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
-    """Run a BCC single-vacancy trajectory and return `(times_s, squared_displacements_m2)`."""
+    """Run a BCC single-vacancy trajectory and return ``(times_s, squared_displacements_m2)``."""
     times, squared = _okrates.vacancy_trajectory(
         cells=cells,
         jump_rate=jump_rate,
@@ -587,7 +591,7 @@ def vacancy_trajectory(
 
 
 def fecr_illustrative_energetics() -> IllustrativeEnergeticsDict:
-    """Return round illustrative Fe–Cr pair energies (3x3 eV array) and `(kra_fe, kra_cr)` in eV."""
+    """Return round illustrative Fe–Cr pair energies (3x3 eV array) and ``(kra_fe, kra_cr)`` in eV."""
     pair, kra_fe, kra_cr = _okrates.fecr_illustrative_energetics()
     return {
         "pair_energies_ev": np.array(pair, dtype=np.float64),
@@ -606,13 +610,13 @@ def run_fecr_diffusion(
     seed: int,
     anneal: AnnealConfig = AnnealConfig(),
 ) -> DiffusionResult:
-    """Run an ensemble Fe–Cr diffusion calculation and return transport coefficients in `m^2/s`.
+    """Run an ensemble Fe–Cr diffusion calculation and return transport coefficients in ``m^2/s``.
 
-    Choose `Martinez2012Config` for published Fe–Cr energetics, `BarrierTableConfig` for
-    validated/imported NEB tables, or `PairEnergeticsConfig` for simple 1NN pair-bond models
-    (`temperature_k` in K, `lattice.lattice_parameter_m` in m, `sampling.t_end` in s).
-    `SamplingConfig` defaults to `fit_method="windowed_ols"` with `t_equil = 0.2 * t_end`,
-    whereas the keyword wrapper `fecr_diffusion` defaults to `"origin_slope"` and `t_equil=0.0`.
+    Choose ``Martinez2012Config`` for published Fe–Cr energetics, ``BarrierTableConfig`` for
+    validated/imported NEB tables, or ``PairEnergeticsConfig`` for simple 1NN pair-bond models
+    (``temperature_k`` in K, ``lattice.lattice_parameter_m`` in m, ``sampling.t_end`` in s).
+    ``SamplingConfig`` defaults to ``fit_method="windowed_ols"`` with ``t_equil = 0.2 * t_end``,
+    whereas the keyword wrapper ``fecr_diffusion`` defaults to ``"origin_slope"`` and ``t_equil=0.0``.
     """
     kwargs = _unpack_energetics(energetics)
     raw = _okrates.run_fecr_transport(
@@ -642,7 +646,7 @@ def run_anneal(
     sweeps: int,
     seed: int,
 ) -> AnnealResult:
-    """Run Kawasaki Fe↔Cr Metropolis equilibration (Kawasaki, Phys. Rev. 145, 224 (1966), doi:10.1103/PhysRev.145.224; Metropolis et al., J. Chem. Phys. 21, 1087 (1953), doi:10.1063/1.1699114) and return energy, 1NN SRO `alpha_1`, and diagnostics."""
+    """Run Kawasaki Fe↔Cr Metropolis equilibration (Kawasaki, Phys. Rev. 145, 224 (1966), doi:10.1103/PhysRev.145.224; Metropolis et al., J. Chem. Phys. 21, 1087 (1953), doi:10.1063/1.1699114) and return energy, 1NN SRO ``alpha_1``, and diagnostics."""
     kwargs = _unpack_energetics(energetics)
     (
         energy,
@@ -676,7 +680,7 @@ def validate_barrier_set(
     *,
     temperature_k: float | None = None,
 ) -> str:
-    """Validate a `BarrierSet` JSON document and return its canonical SHA-256 hex digest."""
+    """Validate a ``BarrierSet`` JSON document and return its canonical SHA-256 hex digest."""
     return _okrates.validate_barrier_set_json(
         barrier_set_json,
         temperature_k=temperature_k,
@@ -684,14 +688,14 @@ def validate_barrier_set(
 
 
 def import_pymatgen_vasp_barriers(payload_json: str) -> BarrierTableConfig:
-    """Convert pymatgen/atomate2 VASP NEB JSON into a validated `BarrierTableConfig`."""
+    """Convert pymatgen/atomate2 VASP NEB JSON into a validated ``BarrierTableConfig``."""
     return BarrierTableConfig(
         barrier_set_json=_okrates.import_pymatgen_vasp_barriers_json(payload_json)
     )
 
 
 def import_aiida_qe_barriers(payload_json: str) -> BarrierTableConfig:
-    """Convert AiiDA-QuantumESPRESSO NEB JSON into a validated `BarrierTableConfig`."""
+    """Convert AiiDA-QuantumESPRESSO NEB JSON into a validated ``BarrierTableConfig``."""
     return BarrierTableConfig(
         barrier_set_json=_okrates.import_aiida_qe_barriers_json(payload_json)
     )
@@ -707,13 +711,27 @@ def fecr_martinez_sensitivity(
     theta: str = "all",
     horizon: Literal["seconds", "jumps"] = "seconds",
 ) -> dict[str, dict[str, Any]]:
-    """Central finite-difference d ln R / d theta of the Martinez 2012 tracer diffusivities.
+    """Central finite-difference ``d ln R / d theta`` of the Martínez 2012 tracer diffusivities.
 
-    Binding of the Rust ``fecr_martinez_fd`` module (R-0008 setup: 6x6x6 cells).
-    ``theta`` is ``"all"`` or comma-separated indices 0 to 5 into
-    (DH0_FE, DH2_CR, DH0_CR, DH2_FE, ln_nu_Fe, ln_nu_Cr). Returns, per theta name,
+    Binding of the Rust ``fecr_martinez_fd`` module using the R-0008 setup: ``6x6x6`` BCC
+    cells (432 sites, one vacancy), ``200`` pre-run Kawasaki anneal sweeps, ``20`` samples
+    with ``origin_slope`` from ``t = 0`` at unit lattice parameter ``a = 1``, and common
+    random numbers (``+`` and ``-`` runs share replica seeds starting at ``seed_base``).
+
+    ``theta`` is ``"all"`` or comma-separated unique indices ``0`` to ``5`` into
+    ``(DH0_FE, DH2_CR, DH0_CR, DH2_FE, ln_nu_Fe, ln_nu_Cr)``. The four migration enthalpies
+    ``DH*`` are in ``eV`` (derivatives in ``eV^-1``) with base step ``0.05`` eV, and
+    ``ln_nu_Fe``, ``ln_nu_Cr`` are dimensionless log attempt frequencies (``nu`` in ``s^-1``,
+    derivatives dimensionless) with base step ``0.5``; ``delta_scale`` multiplies these base
+    steps. ``horizon="seconds"`` ends every run at ``jumps / (8 * Gamma0(M12))`` seconds using
+    the unshifted Martínez 2012 pure-Fe jump rate ``Gamma0``, whereas ``horizon="jumps"`` ends
+    each shifted run at ``jumps / (8 * Gamma0(theta_shifted))`` seconds (fixed nominal jump
+    count per parameter set).
+
+    Returns, per selected theta name,
     ``{"delta", "floored_plus", "floored_minus", "observables": {name: {"value", "se"}}}``
-    for the observables D_Fe, D_Cr and D_Cr/D_Fe. ``se`` is a delete-1 jackknife error.
+    for ``name`` in ``("D_Fe", "D_Cr", "D_Cr/D_Fe")``, where ``se`` is a paired delete-1
+    jackknife standard error over replicas.
     """
     return _okrates.fecr_martinez_sensitivity(
         temperature_k,
@@ -734,8 +752,10 @@ def first_order_variance(
 ) -> tuple[float, float]:
     """Return ``(J^T Sigma J, tr(Sigma Cov(J_hat)))`` from the Rust ``uncertainty::first_order``.
 
-    ``j`` has shape ``(p,)``; ``sigma`` (symmetric) and ``j_cov`` have shape ``(p, p)``.
-    Raises ``ValueError`` on a shape mismatch or an asymmetric ``sigma``.
+    ``j`` has non-empty shape ``(p,)`` (``p >= 1``); ``sigma`` (symmetric positive
+    semi-definite) and ``j_cov`` have shape ``(p, p)``, with all entries finite.
+    Raises ``ValueError`` on empty/non-finite inputs, a shape mismatch, or a non-symmetric
+    or non-positive-semidefinite ``sigma``.
     """
     j_arr = np.asarray(j, dtype=np.float64)
     sigma_arr = np.asarray(sigma, dtype=np.float64)
@@ -764,6 +784,7 @@ def fecr_diffusion(
     energetics: EnergeticsName = "illustrative",
     t_equil: float = 0.0,
     fit_method: FitMethodName = "origin_slope",
+    max_steps: int | None = None,
     barrier_policy: BarrierPolicyName = "symmetric_floor",
     attempt_frequencies_hz: tuple[float, float] | None = None,
     saddle_shift_ev: float = 0.0,
@@ -771,8 +792,8 @@ def fecr_diffusion(
 ) -> dict[str, float | int | None | npt.NDArray[np.float64]]:
     """Keyword convenience wrapper returning Fe–Cr transport observables as a dictionary.
 
-    Defaults to `fit_method="origin_slope"` and `t_equil=0.0`, unlike `run_fecr_diffusion` /
-    `SamplingConfig` which default to `"windowed_ols"` with `t_equil = 0.2 * t_end`.
+    Defaults to ``fit_method="origin_slope"`` and ``t_equil=0.0``, unlike ``run_fecr_diffusion`` /
+    ``SamplingConfig`` which default to ``"windowed_ols"`` with ``t_equil = 0.2 * t_end``.
     """
     pair = _coerce_pair_matrix(pair_energies_ev)
     raw = _okrates.run_fecr_transport(
@@ -783,7 +804,7 @@ def fecr_diffusion(
         t_end=t_end,
         sample_count=k_count,
         fit_method=fit_method,
-        max_steps=None,
+        max_steps=max_steps,
         lattice_parameter_m=lattice_parameter_m,
         seed=seed,
         runs=runs,

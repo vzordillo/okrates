@@ -1,5 +1,9 @@
 //! Validates the many-vacancy model on the direct and incremental schedulers.
 
+// Pinned seeds and expected values were recorded with deprecated seed-only helpers
+// (`random_state`, `random_sites`, `run_replicas`); keeping them keeps those results reproducible.
+#![allow(deprecated)]
+
 use okrates_core::ensemble::run_replicas;
 use okrates_core::{IncrementalModel, IncrementalSimulation, Model, Simulation, Step, SumTree};
 use okrates_models::bcc::{BccLattice, DISPLACEMENTS};
@@ -309,4 +313,71 @@ fn invariants_hold_on_direct_scheduler() {
             }
         }
     }
+}
+
+/// After a jump only the moved vacancy's 8 slots and, for each vacancy adjacent to the vacated
+/// or the new site, the single slot pointing at that site change; `affected_slots` lists
+/// exactly those, and the catalog matches a rebuild.
+#[test]
+fn affected_slots_are_exactly_the_changed_slots() {
+    use okrates_models::multi_vacancy::MultiVacancyJump;
+    let model = model([4, 4, 4], 1.0);
+    for seed in 0..20 {
+        let sites = model.random_sites(40, 3000 + seed).unwrap();
+        let mut state = model.initial_state(&sites).unwrap();
+        let before: Vec<u64> = (0..model.slot_count(&state))
+            .map(|s| model.slot_rate(&state, s).to_bits())
+            .collect();
+        let Some(slot) = before.iter().position(|&r| f64::from_bits(r) > 0.0) else {
+            continue;
+        };
+        let event: MultiVacancyJump = model.slot_event(&state, slot);
+        model.apply(&mut state, &event).unwrap();
+        let changed: Vec<usize> = (0..model.slot_count(&state))
+            .filter(|&s| model.slot_rate(&state, s).to_bits() != before[s])
+            .collect();
+        let mut affected = Vec::new();
+        model.affected_slots(&state, &event, &mut affected);
+        let own: Vec<usize> = (0..8).map(|d| event.vacancy * 8 + d).collect();
+        let mut others: Vec<usize> = affected
+            .iter()
+            .copied()
+            .filter(|s| !own.contains(s))
+            .collect();
+        others.sort_unstable();
+        let changed_others: Vec<usize> = changed
+            .iter()
+            .copied()
+            .filter(|s| !own.contains(s))
+            .collect();
+        assert_eq!(
+            affected.len(),
+            8 + others.len(),
+            "seed {seed}: duplicate slots"
+        );
+        assert_eq!(others, changed_others, "seed {seed}");
+    }
+}
+
+/// The single-vacancy model has constant slot rates, so no slot is affected and the incremental
+/// trajectory is bit-equal to the direct one.
+#[test]
+fn single_vacancy_has_no_affected_slots_and_matches_direct() {
+    use okrates_models::vacancy::{VacancyDiffusion, VacancyJump};
+    let model = VacancyDiffusion::new(BccLattice::new([3, 3, 3]).unwrap(), 2.5);
+    let state = model.initial_state(0).unwrap();
+    let mut affected = Vec::new();
+    model.affected_slots(&state, &VacancyJump { direction: 3 }, &mut affected);
+    assert!(affected.is_empty());
+    let mut direct = Simulation::new(model.clone(), state.clone(), 9);
+    let mut inc = IncrementalSimulation::new(model, state, 9).unwrap();
+    for _ in 0..500 {
+        let (Step::Fired { event: a, dt: da }, Step::Fired { event: b, dt: db }) =
+            (direct.step().unwrap(), inc.step().unwrap())
+        else {
+            panic!("unexpected absorption");
+        };
+        assert_eq!((a, da.to_bits()), (b, db.to_bits()));
+    }
+    assert_eq!(direct.state(), inc.state());
 }

@@ -18,15 +18,15 @@ same component still makes sense after replacing the physical system.
 
 ```{raw} html
 <figcaption>One kinetic Monte Carlo step. u and v are independent uniform draws;
-if no event can fire (R = 0) the trajectory is absorbed. Observers read the state
-after each applied transition. Schematic.</figcaption></figure>
+if no event can fire (R = 0) the trajectory is absorbed. Grid observers sample the
+occupied state up to the new clock before the transition is applied. Schematic.</figcaption></figure>
 ```
 
 ## Choosing a catalog
 
 | Catalog | Work per step | Good starting point |
 |---|---|---|
-| `DirectCatalog` | Enumerate and scan $M$ events in $O(M)$ | Small systems or global rate changes |
+| `DirectCatalog` | Enumerate and prefix-sum $M$ events in $O(M)$, binary-search in $O(\log M)$ | Small systems or global rate changes |
 | `SumTreeCatalog` | Descend in $O(\log M)$ and refresh $k$ leaves in $O(k\log M)$ | Many stable slots with local changes |
 
 These costs exclude model-specific rate evaluation and the work of
@@ -53,8 +53,8 @@ site/figures/diagrams.py.</figcaption></figure>
 
 ## Precision and reproducibility
 
-In binary64, adding 1 to $2^{54}$ rounds back to $2^{54}$. In a direct
-scan, event order can therefore erase a small interval. A tree may group
+In binary64, adding 1 to $2^{54}$ rounds back to $2^{54}$. In sequential
+prefix sums, event order can therefore erase a small interval. A tree may group
 rare events before combining them with a large sibling, but placement
 still matters. Two correct implementations need not produce identical
 paths when rounding changes a boundary. The compensated clock retains

@@ -97,7 +97,7 @@ cargo run --release --locked -p okrates-models --example fecr_ris_segregation --
 | 950 | $10^{-3}$ | 10 % | $-3.92 \times 10^{-2}$ | depletion |
 
 ```{raw} html
-<figure class="ok-figure" aria-label="Chromium profiles near the sink for three irradiation conditions">
+<figure class="ok-figure">
 ```
 
 ```{raw} html
@@ -105,7 +105,10 @@ cargo run --release --locked -p okrates-models --example fecr_ris_segregation --
 ```
 
 ```{raw} html
-</figure>
+<figcaption>Mean Cr profiles across the planar sink (0 nm) on a 32 × 8 × 8
+cell box (16 replicas to 0.15 dpa, averaged from 0.075 dpa, seed 20261121)
+for three conditions. Error bars show ±2 SE; dashed lines mark final bulk Cr
+(example <code>fecr_ris_segregation</code>).</figcaption></figure>
 ```
 
 The trend follows Senninger et al. qualitatively: enrichment at low

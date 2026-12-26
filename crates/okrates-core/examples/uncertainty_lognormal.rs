@@ -32,6 +32,10 @@ fn normal_quantile(p: f64) -> f64 {
 }
 
 fn main() {
+    if std::env::args_os().len() > 1 {
+        eprintln!("usage: uncertainty_lognormal");
+        std::process::exit(2);
+    }
     let a = 2.0_f64;
     let rates: Vec<_> = (0..K)
         .map(|k| {

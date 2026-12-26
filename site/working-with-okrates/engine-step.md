@@ -18,12 +18,12 @@ random-number generator and the step counter. `Simulation<M>` is
 
 | Stage | What happens | Failure | What has changed when it fails |
 |---|---|---|---|
-| 1. total | the catalog validates the active rates and forms $R$ (direct: enumerate and sum; sum tree: read the root) | `InvalidRate`, `TotalRateNotFinite` | nothing (direct transient buffers are cleared) |
+| 1. total | the catalog validates the active rates and forms $R$ (direct: enumerate and prefix-sum; sum tree: read the root) | `InvalidRate`, `TotalRateNotFinite` | nothing (direct transient buffers are cleared) |
 | 2. absorbed? | if $R = 0$ the call returns `Step::Absorbed` | none | nothing; no random number is drawn |
 | 3. counter | the step counter is checked for overflow | `StepCounterOverflow` | nothing |
-| 4. save RNG | key, stream and word position are recorded | none | |
-| 5. select | $u$ = `open01()`, the catalog selects the event of {eq}`eq-select-rule` | none | |
-| 6. wait | $v$ = `open01()`, $\Delta t = -\ln v / R$; a tentative clock is advanced | `Clock(...)` | RNG restored; state, clock, counter unchanged |
+| 4. save RNG | the stream's word position is recorded (key and stream are immutable) | none | |
+| 5. select | $v$ = `open01()`, the catalog selects the event of {eq}`eq-select-rule` | none | |
+| 6. wait | $u$ = `open01()`, $\Delta t = -\ln u / R$; a tentative clock is advanced | `Clock(...)` | RNG restored; state, clock, counter unchanged |
 | 7. hook | `before_apply(&model, &state_before, next_clock)` | none | |
 | 8. apply | the catalog applies the event and updates itself | `Model(...)`, `InvalidSlot`, `SlotCountChanged`, `InvalidRate`, `TotalRateNotFinite` | RNG restored; state rolled back (see below); clock and counter unchanged |
 | 9. commit | clock and counter take their new values | none | |
@@ -63,12 +63,14 @@ Stage 8 therefore uses `ReversibleModel::apply_reversible`, which returns an
 undo token, and then:
 
 1. checks that the slot count did not change (`SlotCountChanged`);
-2. collects the affected slots and validates each new rate with
-   `Rate::new` (`InvalidRate`);
-3. writes the decreases into the tree first and the increases second, so
-   no intermediate total can overflow when the final one does not;
-4. on any failure, restores the tree leaves already written and calls
-   `undo` on the state.
+2. collects the affected slots, validates each slot index (`InvalidSlot`)
+   and new rate with `Rate::new` (`InvalidRate`), and stages all changed
+   leaves;
+3. writes all changed leaves into the leaf layer before propagating their
+   ancestors and checking root finiteness once, so simultaneous decreases
+   and increases cannot overflow an intermediate total;
+4. on overflow (`TotalRateNotFinite`), restores all staged leaves and
+   their ancestors, and on any failure calls `undo` on the state.
 
 The rollback behaviour is tested by
 `direct_step_apply_error_and_step_counter_overflow_roll_back_atomically`

@@ -175,16 +175,20 @@ mod tests {
     use crate::reference::GraphRandomWalk;
     use crate::rng::KmcRng;
 
-    fn rates(values: &[f64]) -> Vec<Rate> {
+    fn prefix(values: &[f64]) -> Vec<f64> {
+        let mut total = 0.0;
         values
             .iter()
-            .map(|&value| Rate::new(value).unwrap())
+            .map(|&value| {
+                total += Rate::new(value).unwrap().get();
+                total
+            })
             .collect()
     }
 
     #[test]
     fn select_handles_two_equal_rates_and_the_boundary() {
-        let values = rates(&[1.0, 1.0]);
+        let values = prefix(&[1.0, 1.0]);
         assert_eq!(direct_select(&values, 2.0, 0.5), 1);
         assert_eq!(direct_select(&values, 2.0, 0.49999999999999994), 0);
         assert_eq!(direct_select(&values, 2.0, 0.25), 0);
@@ -192,7 +196,7 @@ mod tests {
 
     #[test]
     fn select_handles_three_rates() {
-        let values = rates(&[1.0, 2.0, 3.0]);
+        let values = prefix(&[1.0, 2.0, 3.0]);
         assert_eq!(direct_select(&values, 6.0, 0.1), 0);
         assert_eq!(direct_select(&values, 6.0, 0.4), 1);
         assert_eq!(direct_select(&values, 6.0, 0.9), 2);
@@ -200,8 +204,71 @@ mod tests {
 
     #[test]
     fn select_falls_back_to_the_last_rate_when_target_equals_total() {
-        assert_eq!(direct_select(&rates(&[3.0]), 3.0, 1.0), 0);
-        assert_eq!(direct_select(&rates(&[1.0, 1.0]), 2.0, 1.0), 1);
+        assert_eq!(direct_select(&prefix(&[3.0]), 3.0, 1.0), 0);
+        assert_eq!(direct_select(&prefix(&[1.0, 1.0]), 2.0, 1.0), 1);
+    }
+
+    #[test]
+    fn direct_select_matches_linear_scan_on_sub_ulp_plateaus_and_non_finite_u() {
+        fn linear_select(rates: &[f64], total: f64, u: f64) -> usize {
+            let target = u * total;
+            let mut acc = 0.0;
+            for (i, &r) in rates.iter().enumerate() {
+                acc += r;
+                if target < acc {
+                    return i;
+                }
+            }
+            rates.len().saturating_sub(1)
+        }
+
+        assert_eq!(direct_select(&[], 0.0, 0.5), 0);
+
+        let rare = 2.0_f64.powi(-54);
+        let cases: &[&[f64]] = &[
+            &[1.0, rare, rare, rare],
+            &[1.0, rare, rare, 1.0, rare, rare, 2.0],
+            &[rare, rare, 1.0, rare, rare, 0.5],
+            &[0.1, 0.2, 0.3, 0.4],
+        ];
+        for rates in cases {
+            let pref = prefix(rates);
+            let total = *pref.last().unwrap();
+            let probes = [
+                0.0,
+                -0.0,
+                -1.0,
+                f64::MIN_POSITIVE,
+                0.5 * f64::EPSILON,
+                0.25,
+                0.5,
+                1.0 - f64::EPSILON,
+                1.0 - 0.5 * f64::EPSILON,
+                1.0,
+                2.0,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::NAN,
+            ];
+            for u in probes {
+                assert_eq!(
+                    direct_select(&pref, total, u),
+                    linear_select(rates, total, u),
+                    "rates={rates:?}, u={u:?}"
+                );
+            }
+            for &p in &pref {
+                for bits_off in [-1_i64, 0, 1] {
+                    let target = f64::from_bits(p.to_bits().wrapping_add_signed(bits_off));
+                    let u = target / total;
+                    assert_eq!(
+                        direct_select(&pref, total, u),
+                        linear_select(rates, total, u),
+                        "rates={rates:?}, p={p:e}, bits_off={bits_off}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

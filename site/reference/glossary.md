@@ -23,7 +23,8 @@ BKL algorithm
 
 Catalog
   The structure that holds the current event rates, forms the total $R$
-  and selects an event. okrates has `DirectCatalog` (linear scan) and
+  and selects an event. okrates has `DirectCatalog` ($O(M)$ cumulative
+  prefix sums with $O(\log M)$ binary-search selection) and
   `SumTreeCatalog` (tree of partial sums). See
   [the engine step](../working-with-okrates/engine-step.md).
 

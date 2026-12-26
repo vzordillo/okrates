@@ -40,6 +40,10 @@ impl RateDerivatives for TwoState {
 }
 
 fn main() {
+    if std::env::args_os().len() > 1 {
+        eprintln!("usage: sensitivity_two_state");
+        std::process::exit(2);
+    }
     let samples = run_ensemble(2026, 20_000, |ctx| {
         let mut run = SensitivityRun::new(TwoState, 0, ctx.rng(StreamRole::Dynamics)).unwrap();
         let score = run.advance_to(T, |_, _| {}).unwrap();

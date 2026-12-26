@@ -18,7 +18,7 @@ use std::error::Error;
 
 use okrates_core::Checkpointable;
 
-use crate::bcc::BccLattice;
+use crate::bcc::{BccLattice, SADDLE_SITE_INDICES};
 use crate::fecr::{
     Energetics, FeCrError, FeCrJump, FeCrModel, FeCrState, Species, decode_fecr_state,
     encode_fecr_common_params, encode_fecr_state,
@@ -55,6 +55,8 @@ use params::*;
 
 const LOCAL_DENOMINATOR: f64 = 30.0;
 const MIN_CELLS: usize = 3;
+/// Maximum size of a [`region`]: two disjoint `{s} ∪ 1NN ∪ 2NN` shells of 15 sites.
+const REGION_MAX: usize = 30;
 
 /// Handling of M12 jumps whose raw pair-model barrier falls below `max(0, dE)`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -96,63 +98,51 @@ impl From<Species> for Cell {
     }
 }
 
-#[derive(Clone, Copy)]
-struct View<'a> {
-    occupancy: &'a [Species],
-    overrides: [Option<(usize, Cell)>; 2],
-}
-
-impl View<'_> {
-    fn get(&self, site: usize) -> Cell {
-        if let Some((s, cell)) = self.overrides[0]
-            && s == site
-        {
-            return cell;
-        }
-        if let Some((s, cell)) = self.overrides[1]
-            && s == site
-        {
-            return cell;
-        }
-        self.occupancy[site].into()
+#[inline]
+fn cr_count_raw(lattice: &BccLattice, occupancy: &[Species], site: usize) -> u32 {
+    let neighbors = lattice.neighbors(site);
+    let second = lattice.second_neighbors(site);
+    let mut n = u32::from(matches!(occupancy[site], Species::Cr));
+    let mut k = 0;
+    while k < 8 {
+        n += u32::from(matches!(occupancy[neighbors[k]], Species::Cr));
+        k += 1;
     }
-
-    fn cr_count(&self, lattice: &BccLattice, site: usize) -> u32 {
-        let occupancy = self.occupancy;
-        let neighbors = lattice.neighbors(site);
-        let second = lattice.second_neighbors(site);
-        let mut n = u32::from(matches!(occupancy[site], Species::Cr));
-        let mut k = 0;
-        while k < 8 {
-            n += u32::from(matches!(occupancy[neighbors[k]], Species::Cr));
-            k += 1;
-        }
-        let mut k = 0;
-        while k < 6 {
-            n += u32::from(matches!(occupancy[second[k]], Species::Cr));
-            k += 1;
-        }
-        let mut o = 0;
-        while o < 2 {
-            if let Some((k, cell)) = self.overrides[o] {
-                let was = matches!(occupancy[k], Species::Cr);
-                let now = cell == Cell::Cr;
-                if was != now && (k == site || neighbors.contains(&k) || second.contains(&k)) {
-                    if now {
-                        n += 1;
-                    } else {
-                        n -= 1;
-                    }
-                }
-            }
-            o += 1;
-        }
-        n
+    let mut k = 0;
+    while k < 6 {
+        n += u32::from(matches!(occupancy[second[k]], Species::Cr));
+        k += 1;
     }
+    n
 }
 
 fn is_mixed(a: Cell, b: Cell) -> bool {
     matches!((a, b), (Cell::Fe, Cell::Cr) | (Cell::Cr, Cell::Fe))
+}
+
+#[inline]
+fn hash_site(site: usize) -> usize {
+    (((site as u32).wrapping_mul(0x9e37_79b9)) >> 26) as usize
+}
+
+#[inline]
+fn lookup_region(map_key: &[usize; 64], map_val: &[u16; 64], site: usize) -> u16 {
+    let mut slot = hash_site(site);
+    loop {
+        let k = map_key[slot];
+        if k == site {
+            return map_val[slot];
+        }
+        if k == usize::MAX {
+            return 0;
+        }
+        slot = (slot + 1) & 63;
+    }
+}
+
+#[inline]
+fn delta_of(fl: u8, dw0: i32, dw1: i32) -> i32 {
+    (if (fl & 0x13) != 0 { dw0 } else { 0 }) + (if (fl & 0x2c) != 0 { dw1 } else { 0 })
 }
 
 fn omega(x: f64) -> f64 {
@@ -182,53 +172,91 @@ fn cp_integrals(theta: f64, linear: f64, t: f64) -> (f64, f64) {
     )
 }
 
-fn region(lattice: &BccLattice, sites: &[usize]) -> Vec<usize> {
-    let mut out: Vec<usize> = Vec::with_capacity(15 * sites.len());
-    let mut push = |site: usize| {
-        let mut pos = out.len();
-        while pos > 0 && out[pos - 1] >= site {
-            if out[pos - 1] == site {
-                return;
-            }
-            pos -= 1;
-        }
-        out.insert(pos, site);
+/// Sorted, deduplicated union of `{c0} ∪ 1NN(c0) ∪ 2NN(c0) ∪ {c1} ∪ 1NN(c1) ∪ 2NN(c1)` with
+/// 6-bit shell membership flags (`0x10 = c0`, `0x01 = 1NN(c0)`, `0x02 = 2NN(c0)`,
+/// `0x20 = c1`, `0x04 = 1NN(c1)`, `0x08 = 2NN(c1)`), plus `(idx_c0, idx_c1)`.
+fn build_region(
+    lattice: &BccLattice,
+    c0: usize,
+    c1: usize,
+) -> ([usize; REGION_MAX], [u8; REGION_MAX], usize, usize, usize) {
+    debug_assert_ne!(c0, c1);
+    let mut items = [0_u64; REGION_MAX];
+    let mut n = 0_usize;
+    let mut push = |site: usize, bit: u8| {
+        items[n] = ((site as u64) << 8) | u64::from(bit);
+        n += 1;
     };
-    for &s in sites {
-        push(s);
-        let (nb, sn) = (lattice.neighbors(s), lattice.second_neighbors(s));
-        let mut k = 0;
-        while k < 8 {
-            push(nb[k]);
-            k += 1;
+    push(c0, 0x10);
+    for &t in lattice.neighbors(c0) {
+        push(t, 0x01);
+    }
+    for &t in lattice.second_neighbors(c0) {
+        push(t, 0x02);
+    }
+    push(c1, 0x20);
+    for &t in lattice.neighbors(c1) {
+        push(t, 0x04);
+    }
+    for &t in lattice.second_neighbors(c1) {
+        push(t, 0x08);
+    }
+    debug_assert_eq!(n, REGION_MAX);
+
+    for i in 1..REGION_MAX {
+        let x = items[i];
+        let mut j = i;
+        while j > 0 && items[j - 1] > x {
+            items[j] = items[j - 1];
+            j -= 1;
         }
-        let mut k = 0;
-        while k < 6 {
-            push(sn[k]);
-            k += 1;
+        items[j] = x;
+    }
+
+    let mut region = [0_usize; REGION_MAX];
+    let mut flags = [0_u8; REGION_MAX];
+    let mut len = 0_usize;
+    let mut idx_c0 = 0_usize;
+    let mut idx_c1 = 0_usize;
+    for &x in &items {
+        let site = (x >> 8) as usize;
+        let fl = (x & 0xff) as u8;
+        let idx = if len > 0 && region[len - 1] == site {
+            flags[len - 1] |= fl;
+            len - 1
+        } else {
+            region[len] = site;
+            flags[len] = fl;
+            len += 1;
+            len - 1
+        };
+        if (fl & 0x10) != 0 {
+            idx_c0 = idx;
+        } else if (fl & 0x20) != 0 {
+            idx_c1 = idx;
         }
     }
-    out
+    (region, flags, len, idx_c0, idx_c1)
 }
 
 /// Number of θ in [`Martinez2012::ln_rate_derivatives`].
 pub const MIGRATION_PARAMETER_COUNT: usize = 6;
 
 /// Spectator sites of the saddle for `p` jumping into `q`: 1NN of `p` that are 2NN of `q`,
-/// then 2NN of `p` that are 1NN of `q`, excluding `p` and `q`.
-fn saddle_spectators(lattice: &BccLattice, q: usize, p: usize) -> impl Iterator<Item = usize> + '_ {
-    lattice
-        .neighbors(p)
-        .iter()
-        .filter(move |k| lattice.second_neighbors(q).contains(k))
-        .chain(
-            lattice
-                .second_neighbors(p)
-                .iter()
-                .filter(move |k| lattice.neighbors(q).contains(k)),
-        )
-        .copied()
-        .filter(move |&k| k != p && k != q)
+/// then 2NN of `p` that are 1NN of `q`, each in neighbour-table order (`None` if `q` is not a
+/// 1NN of `p`).
+fn saddle_spectators(lattice: &BccLattice, q: usize, p: usize) -> Option<[usize; 6]> {
+    let dir = lattice.neighbors(p).iter().position(|&k| k == q)?;
+    let (nb_idx, sn_idx) = SADDLE_SITE_INDICES[dir];
+    let (nb, sn) = (lattice.neighbors(p), lattice.second_neighbors(p));
+    Some([
+        nb[nb_idx[0] as usize],
+        nb[nb_idx[1] as usize],
+        nb[nb_idx[2] as usize],
+        sn[sn_idx[0] as usize],
+        sn[sn_idx[1] as usize],
+        sn[sn_idx[2] as usize],
+    ])
 }
 
 /// Temperature- and local-concentration-dependent M12 1NN/2NN pair energetics (energies in eV, rates in s⁻¹).
@@ -400,12 +428,13 @@ impl Martinez2012 {
         vacancy_site: usize,
         atom_site: usize,
     ) -> bool {
-        let raw = self.barrier_raw(lattice, occupancy, vacancy_site, atom_site);
-        let de = self.exchange_delta(lattice, occupancy, vacancy_site, atom_site);
+        let (raw, de) =
+            self.raw_barrier_and_exchange_delta(lattice, occupancy, vacancy_site, atom_site);
         raw.is_finite() && de.is_finite() && raw < de.max(0.0)
     }
 
-    /// Unfloored `E_saddle - E_initial` in eV (`NaN` if sites violate single-vacancy invariants).
+    /// Unfloored `E_saddle - E_initial` in eV (`NaN` if sites violate single-vacancy invariants
+    /// or are not nearest neighbours).
     pub fn raw_barrier(
         &self,
         lattice: &BccLattice,
@@ -448,7 +477,8 @@ impl Martinez2012 {
     /// θ = (DH0_FE, DH2_CR, DH0_CR, DH2_FE in eV, ln ν_Fe, ln ν_Cr), and returns whether the
     /// barrier floor is active (`raw <= max(0, dE)`, the kink included). Under
     /// [`BarrierFloorPolicy::SymmetricFloor`] a floored jump has zero DH derivatives.
-    /// Writes `NaN` if the sites violate single-vacancy invariants.
+    /// Writes `NaN` and returns `false` if the sites violate single-vacancy invariants,
+    /// `6 k_B T` is not positive, or [`BarrierFloorPolicy::Strict`] rejects a floored jump.
     pub fn ln_rate_derivatives(
         &self,
         lattice: &BccLattice,
@@ -459,9 +489,16 @@ impl Martinez2012 {
     ) -> bool {
         let out = &mut out[..MIGRATION_PARAMETER_COUNT];
         out.fill(0.0);
-        let raw = self.barrier_raw(lattice, occupancy, vacancy_site, atom_site);
-        let de = self.exchange_delta(lattice, occupancy, vacancy_site, atom_site);
-        if !raw.is_finite() || !de.is_finite() {
+        let (raw, de) =
+            self.raw_barrier_and_exchange_delta(lattice, occupancy, vacancy_site, atom_site);
+        let inv_kt = -1.0 / (self.temperature_k * BOLTZMANN_EV_PER_K);
+        let scale = -1.0 / (6.0 * self.temperature_k * BOLTZMANN_EV_PER_K);
+        if !raw.is_finite()
+            || !de.is_finite()
+            || (self.policy == BarrierFloorPolicy::Strict && raw < de.max(0.0))
+            || !inv_kt.is_finite()
+            || !scale.is_finite()
+        {
             out.fill(f64::NAN);
             return false;
         }
@@ -475,11 +512,14 @@ impl Martinez2012 {
         if floored && self.policy == BarrierFloorPolicy::SymmetricFloor {
             return true;
         }
+        let Some(spectators) = saddle_spectators(lattice, vacancy_site, atom_site) else {
+            out.fill(f64::NAN);
+            return false;
+        };
         let mut n = [0_u32; 2];
-        for k in saddle_spectators(lattice, vacancy_site, atom_site) {
+        for k in spectators {
             n[usize::from(occupancy[k] == Species::Cr)] += 1;
         }
-        let scale = -1.0 / (6.0 * self.temperature_k * BOLTZMANN_EV_PER_K);
         // Fe jumper: [Fe][Fe] is DH0_FE, [Fe][Cr] is DH2_CR; Cr jumper: [Cr][Cr] is DH0_CR, [Cr][Fe] is DH2_FE.
         if jumper == 0 {
             out[0] = scale * f64::from(n[0]);
@@ -518,70 +558,294 @@ impl Martinez2012 {
         }
     }
 
-    /// Exact per-bond difference over `region` so unchanged bulk bonds cancel identically to zero.
-    fn region_difference(
+    /// Exact per-bond differences over the union of `{c0, c1}` 1NN/2NN shells, one per `[after_c0, after_c1]`
+    /// entry in `afters`, so unchanged bulk bonds cancel identically to zero. Each sum accumulates
+    /// in the same bond order as a single-view pass.
+    fn region_differences<const N: usize>(
         &self,
         lattice: &BccLattice,
-        before: &View,
-        after: &View,
-        region: &[usize],
-        changed: [usize; 2],
-    ) -> f64 {
-        let occupancy = before.occupancy;
-        let mut sum = 0.0;
-        let mut i = 0;
-        while i < region.len() {
-            let s = region[i];
-            i += 1;
-            let s_changed = s == changed[0] || s == changed[1];
-            let species = occupancy[s];
-            let (s_before, s_after) = (before.get(s), after.get(s));
-            let (mut n_before, mut n_after) = (None, None);
-            let mut shell_index = 0;
-            while shell_index < 2 {
-                let (shell, weight) = if shell_index == 0 {
-                    (&lattice.neighbors(s)[..], 1.0)
+        occupancy: &[Species],
+        [c0, c1]: [usize; 2],
+        afters: [[Cell; 2]; N],
+    ) -> [f64; N] {
+        let (region, flags, r_len, idx_c0, idx_c1) = build_region(lattice, c0, c1);
+        let w0 = i32::from(occupancy[c0] == Species::Cr);
+        let w1 = i32::from(occupancy[c1] == Species::Cr);
+        let dw0: [i32; N] = std::array::from_fn(|k| i32::from(afters[k][0] == Cell::Cr) - w0);
+        let dw1: [i32; N] = std::array::from_fn(|k| i32::from(afters[k][1] == Cell::Cr) - w1);
+        let all_dw_zero = (0..N).all(|k| dw0[k] == 0 && dw1[k] == 0);
+
+        let mut before_cr = [u32::MAX; REGION_MAX];
+        let get_cr = |cache: &mut [u32; REGION_MAX], idx: usize, site: usize| -> u32 {
+            if cache[idx] == u32::MAX {
+                cache[idx] = cr_count_raw(lattice, occupancy, site);
+            }
+            cache[idx]
+        };
+
+        let mut sums = [0.0; N];
+
+        if all_dw_zero {
+            for i in 0..r_len {
+                let s = region[i];
+                let fl = flags[i];
+                if (fl & 0x30) != 0 {
+                    debug_assert_ne!(fl & 0x30, 0x30);
+                    let s_before = Cell::from(occupancy[s]);
+                    let s_after: [Cell; N] = if (fl & 0x10) != 0 {
+                        std::array::from_fn(|k| afters[k][0])
+                    } else {
+                        std::array::from_fn(|k| afters[k][1])
+                    };
+                    for (shell, weight) in [
+                        (&lattice.neighbors(s)[..], 1.0),
+                        (&lattice.second_neighbors(s)[..], 0.5),
+                    ] {
+                        for &t in shell {
+                            if t < s {
+                                continue;
+                            }
+                            let t_before = Cell::from(occupancy[t]);
+                            let mut n_t = u32::MAX;
+                            let mut get_nt = |cache: &mut [u32; REGION_MAX]| -> u32 {
+                                if n_t == u32::MAX {
+                                    n_t = if t == c0 {
+                                        get_cr(cache, idx_c0, c0)
+                                    } else if t == c1 {
+                                        get_cr(cache, idx_c1, c1)
+                                    } else {
+                                        cr_count_raw(lattice, occupancy, t)
+                                    };
+                                }
+                                n_t
+                            };
+                            let n_sum_before = if is_mixed(s_before, t_before) {
+                                get_cr(&mut before_cr, i, s) + get_nt(&mut before_cr)
+                            } else {
+                                0
+                            };
+                            let bond_before = self.bond(s_before, t_before, n_sum_before);
+                            for k in 0..N {
+                                let t_after = if t == c0 {
+                                    afters[k][0]
+                                } else if t == c1 {
+                                    afters[k][1]
+                                } else {
+                                    t_before
+                                };
+                                let n_sum_after = if is_mixed(s_after[k], t_after) {
+                                    get_cr(&mut before_cr, i, s) + get_nt(&mut before_cr)
+                                } else {
+                                    0
+                                };
+                                sums[k] += weight
+                                    * (self.bond(s_after[k], t_after, n_sum_after) - bond_before);
+                            }
+                        }
+                    }
+                } else if (fl & 0x05) != 0x05 && (fl & 0x0a) != 0x0a {
+                    let s_before = Cell::from(occupancy[s]);
+                    for (c, idx_c, end_pos, cond, weight) in [
+                        (c0, idx_c0, 0_usize, (fl & 0x01) != 0, 1.0),
+                        (c1, idx_c1, 1, (fl & 0x04) != 0, 1.0),
+                        (c0, idx_c0, 0, (fl & 0x02) != 0, 0.5),
+                        (c1, idx_c1, 1, (fl & 0x08) != 0, 0.5),
+                    ] {
+                        if cond && c > s {
+                            let t_before = Cell::from(occupancy[c]);
+                            let n_sum_before = if is_mixed(s_before, t_before) {
+                                get_cr(&mut before_cr, i, s) + get_cr(&mut before_cr, idx_c, c)
+                            } else {
+                                0
+                            };
+                            let bond_before = self.bond(s_before, t_before, n_sum_before);
+                            for k in 0..N {
+                                let t_after = afters[k][end_pos];
+                                let n_sum_after = if is_mixed(s_before, t_after) {
+                                    get_cr(&mut before_cr, i, s) + get_cr(&mut before_cr, idx_c, c)
+                                } else {
+                                    0
+                                };
+                                sums[k] += weight
+                                    * (self.bond(s_before, t_after, n_sum_after) - bond_before);
+                            }
+                        }
+                    }
                 } else {
-                    (&lattice.second_neighbors(s)[..], 0.5)
+                    let s_before = Cell::from(occupancy[s]);
+                    for (shell, weight) in [
+                        (&lattice.neighbors(s)[..], 1.0),
+                        (&lattice.second_neighbors(s)[..], 0.5),
+                    ] {
+                        for &t in shell {
+                            if (t == c0 || t == c1) && t > s {
+                                let (idx_c, end_pos) = if t == c0 {
+                                    (idx_c0, 0_usize)
+                                } else {
+                                    (idx_c1, 1)
+                                };
+                                let t_before = Cell::from(occupancy[t]);
+                                let n_sum_before = if is_mixed(s_before, t_before) {
+                                    get_cr(&mut before_cr, i, s) + get_cr(&mut before_cr, idx_c, t)
+                                } else {
+                                    0
+                                };
+                                let bond_before = self.bond(s_before, t_before, n_sum_before);
+                                for k in 0..N {
+                                    let t_after = afters[k][end_pos];
+                                    let n_sum_after = if is_mixed(s_before, t_after) {
+                                        get_cr(&mut before_cr, i, s)
+                                            + get_cr(&mut before_cr, idx_c, t)
+                                    } else {
+                                        0
+                                    };
+                                    sums[k] += weight
+                                        * (self.bond(s_before, t_after, n_sum_after) - bond_before);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            return sums;
+        }
+
+        let mut map_key = [usize::MAX; 64];
+        let mut map_val = [0_u16; 64];
+        for i in 0..r_len {
+            let key = region[i];
+            let mut slot = hash_site(key);
+            while map_key[slot] != usize::MAX {
+                slot = (slot + 1) & 63;
+            }
+            map_key[slot] = key;
+            map_val[slot] = ((i as u16) << 8) | u16::from(flags[i]);
+        }
+
+        for i in 0..r_len {
+            let s = region[i];
+            let fl = flags[i];
+            let site_delta: [i32; N] = std::array::from_fn(|k| delta_of(fl, dw0[k], dw1[k]));
+            if (fl & 0x30) != 0 {
+                debug_assert_ne!(fl & 0x30, 0x30);
+                let s_before = Cell::from(occupancy[s]);
+                let s_after: [Cell; N] = if (fl & 0x10) != 0 {
+                    std::array::from_fn(|k| afters[k][0])
+                } else {
+                    std::array::from_fn(|k| afters[k][1])
                 };
-                shell_index += 1;
-                let mut k = 0;
-                while k < shell.len() {
-                    let t = shell[k];
-                    k += 1;
-                    if !s_changed
-                        && t != changed[0]
-                        && t != changed[1]
-                        && !matches!(
-                            (species, occupancy[t]),
-                            (Species::Fe, Species::Cr) | (Species::Cr, Species::Fe)
-                        )
-                    {
-                        continue;
+                for (shell, weight) in [
+                    (&lattice.neighbors(s)[..], 1.0),
+                    (&lattice.second_neighbors(s)[..], 0.5),
+                ] {
+                    for &t in shell {
+                        if t < s {
+                            continue;
+                        }
+                        let tv = lookup_region(&map_key, &map_val, t);
+                        debug_assert_ne!(tv, 0);
+                        let t_fl = (tv & 0xff) as u8;
+                        let t_idx = (tv >> 8) as usize;
+                        let t_before = Cell::from(occupancy[t]);
+                        let n_sum_before = if is_mixed(s_before, t_before) {
+                            get_cr(&mut before_cr, i, s) + get_cr(&mut before_cr, t_idx, t)
+                        } else {
+                            0
+                        };
+                        let bond_before = self.bond(s_before, t_before, n_sum_before);
+                        for k in 0..N {
+                            let t_after = if t == c0 {
+                                afters[k][0]
+                            } else if t == c1 {
+                                afters[k][1]
+                            } else {
+                                t_before
+                            };
+                            let n_sum_after = if is_mixed(s_after[k], t_after) {
+                                (get_cr(&mut before_cr, i, s) as i32 + site_delta[k]) as u32
+                                    + (get_cr(&mut before_cr, t_idx, t) as i32
+                                        + delta_of(t_fl, dw0[k], dw1[k]))
+                                        as u32
+                            } else {
+                                0
+                            };
+                            sums[k] += weight
+                                * (self.bond(s_after[k], t_after, n_sum_after) - bond_before);
+                        }
                     }
-                    if t < s && region.binary_search(&t).is_ok() {
-                        continue;
+                }
+            } else {
+                let sp_s = occupancy[s];
+                let s_before = Cell::from(sp_s);
+                for (shell, weight) in [
+                    (&lattice.neighbors(s)[..], 1.0),
+                    (&lattice.second_neighbors(s)[..], 0.5),
+                ] {
+                    for &t in shell {
+                        let t_changed = t == c0 || t == c1;
+                        if !t_changed
+                            && !matches!(
+                                (sp_s, occupancy[t]),
+                                (Species::Fe, Species::Cr) | (Species::Cr, Species::Fe)
+                            )
+                        {
+                            continue;
+                        }
+                        let tv = lookup_region(&map_key, &map_val, t);
+                        if t < s && tv != 0 {
+                            continue;
+                        }
+                        let t_fl = (tv & 0xff) as u8;
+                        if t_changed {
+                            let t_idx = (tv >> 8) as usize;
+                            let t_before = Cell::from(occupancy[t]);
+                            let n_sum_before = if is_mixed(s_before, t_before) {
+                                get_cr(&mut before_cr, i, s) + get_cr(&mut before_cr, t_idx, t)
+                            } else {
+                                0
+                            };
+                            let bond_before = self.bond(s_before, t_before, n_sum_before);
+                            for k in 0..N {
+                                let t_after = if t == c0 { afters[k][0] } else { afters[k][1] };
+                                let n_sum_after = if is_mixed(s_before, t_after) {
+                                    (get_cr(&mut before_cr, i, s) as i32 + site_delta[k]) as u32
+                                        + (get_cr(&mut before_cr, t_idx, t) as i32
+                                            + delta_of(t_fl, dw0[k], dw1[k]))
+                                            as u32
+                                } else {
+                                    0
+                                };
+                                sums[k] += weight
+                                    * (self.bond(s_before, t_after, n_sum_after) - bond_before);
+                            }
+                        } else {
+                            let dt: [i32; N] = std::array::from_fn(|k| {
+                                site_delta[k] + delta_of(t_fl, dw0[k], dw1[k])
+                            });
+                            if dt.iter().all(|&d| d == 0) {
+                                continue;
+                            }
+                            let n_t = if tv != 0 {
+                                get_cr(&mut before_cr, (tv >> 8) as usize, t)
+                            } else {
+                                cr_count_raw(lattice, occupancy, t)
+                            };
+                            let n_sum_before = get_cr(&mut before_cr, i, s) + n_t;
+                            let bond_before = self.fe_cr_bond_energy(n_sum_before);
+                            for k in 0..N {
+                                if dt[k] != 0 {
+                                    sums[k] += weight
+                                        * (self.fe_cr_bond_energy(
+                                            (n_sum_before as i32 + dt[k]) as u32,
+                                        ) - bond_before);
+                                }
+                            }
+                        }
                     }
-                    let (t_before, t_after) = (before.get(t), after.get(t));
-                    let n_sum_before = if is_mixed(s_before, t_before) {
-                        *n_before.get_or_insert_with(|| before.cr_count(lattice, s))
-                            + before.cr_count(lattice, t)
-                    } else {
-                        0
-                    };
-                    let n_sum_after = if is_mixed(s_after, t_after) {
-                        *n_after.get_or_insert_with(|| after.cr_count(lattice, s))
-                            + after.cr_count(lattice, t)
-                    } else {
-                        0
-                    };
-                    sum += weight
-                        * (self.bond(s_after, t_after, n_sum_after)
-                            - self.bond(s_before, t_before, n_sum_before));
                 }
             }
         }
-        sum
+        sums
     }
 
     fn local_delta(
@@ -591,16 +855,8 @@ impl Martinez2012 {
         sites: [usize; 2],
         after: [Cell; 2],
     ) -> f64 {
-        let region = region(lattice, &sites);
-        let before = View {
-            occupancy,
-            overrides: [None, None],
-        };
-        let after = View {
-            occupancy,
-            overrides: [Some((sites[0], after[0])), Some((sites[1], after[1]))],
-        };
-        self.region_difference(lattice, &before, &after, &region, sites)
+        let [delta] = self.region_differences(lattice, occupancy, sites, [after]);
+        delta
     }
 
     /// Bond free energy between two site contents; `None` is an empty site (no bonds).
@@ -613,6 +869,40 @@ impl Martinez2012 {
         )
     }
 
+    /// Saddle interaction sum over the 6 spectators of `atom_site` jumping into the vacancy at
+    /// `vacancy_site` (`None` if the sites violate single-vacancy invariants or are not 1NN).
+    fn saddle_spectator_sum(
+        &self,
+        lattice: &BccLattice,
+        occupancy: &[Species],
+        vacancy_site: usize,
+        atom_site: usize,
+    ) -> Option<f64> {
+        if lattice.cells().iter().any(|&c| c < MIN_CELLS) || occupancy.len() != lattice.site_count()
+        {
+            return None;
+        }
+        let (q, p) = (vacancy_site, atom_site);
+        if q >= occupancy.len() || p >= occupancy.len() || occupancy[q] != Species::Vacancy {
+            return None;
+        }
+        let jumper = match occupancy[p] {
+            Species::Fe => 0,
+            Species::Cr => 1,
+            Species::Vacancy => return None,
+        };
+        let mut spectators = 0.0;
+        for k in saddle_spectators(lattice, q, p)? {
+            let neighbour = match occupancy[k] {
+                Species::Fe => 0,
+                Species::Cr => 1,
+                Species::Vacancy => return None,
+            };
+            spectators += self.saddle[jumper][neighbour];
+        }
+        Some(spectators)
+    }
+
     /// Barrier without the sign check; `atom_site` jumps into the vacancy at `vacancy_site`.
     fn barrier_raw(
         &self,
@@ -621,42 +911,56 @@ impl Martinez2012 {
         vacancy_site: usize,
         atom_site: usize,
     ) -> f64 {
-        if occupancy.len() != lattice.site_count() {
+        let Some(spectators) =
+            self.saddle_spectator_sum(lattice, occupancy, vacancy_site, atom_site)
+        else {
             return f64::NAN;
-        }
-        let (q, p) = (vacancy_site, atom_site);
-        if q >= occupancy.len() || p >= occupancy.len() || occupancy[q] != Species::Vacancy {
-            return f64::NAN;
-        }
-        let jumper = match occupancy[p] {
-            Species::Fe => 0,
-            Species::Cr => 1,
-            Species::Vacancy => return f64::NAN,
         };
-        let mut spectators = 0.0;
-        for k in saddle_spectators(lattice, q, p) {
-            let neighbour = match occupancy[k] {
-                Species::Fe => 0,
-                Species::Cr => 1,
-                Species::Vacancy => return f64::NAN,
-            };
-            spectators += self.saddle[jumper][neighbour];
-        }
-        spectators + self.local_delta(lattice, occupancy, [p, q], [Cell::Empty, Cell::Empty])
+        spectators
+            + self.local_delta(
+                lattice,
+                occupancy,
+                [atom_site, vacancy_site],
+                [Cell::Empty, Cell::Empty],
+            )
+    }
+
+    /// `(barrier_raw, exchange_delta)` in one pass over their shared region, bitwise equal to
+    /// the two separate evaluations (`(NaN, NaN)` when `barrier_raw` is `NaN`).
+    fn raw_barrier_and_exchange_delta(
+        &self,
+        lattice: &BccLattice,
+        occupancy: &[Species],
+        vacancy_site: usize,
+        atom_site: usize,
+    ) -> (f64, f64) {
+        let Some(spectators) =
+            self.saddle_spectator_sum(lattice, occupancy, vacancy_site, atom_site)
+        else {
+            return (f64::NAN, f64::NAN);
+        };
+        let (q, p) = (vacancy_site, atom_site);
+        let [raw_local, de] = self.region_differences(
+            lattice,
+            occupancy,
+            [p, q],
+            [
+                [Cell::Empty, Cell::Empty],
+                [Cell::Vacancy, occupancy[p].into()],
+            ],
+        );
+        (spectators + raw_local, de)
     }
 }
 
 impl Energetics for Martinez2012 {
     fn total_energy(&self, lattice: &BccLattice, occupancy: &[Species]) -> f64 {
-        if occupancy.len() != lattice.site_count() {
+        if lattice.cells().iter().any(|&c| c < MIN_CELLS) || occupancy.len() != lattice.site_count()
+        {
             return f64::NAN;
         }
-        let view = View {
-            occupancy,
-            overrides: [None, None],
-        };
         let n: Vec<u32> = (0..occupancy.len())
-            .map(|s| view.cr_count(lattice, s))
+            .map(|s| cr_count_raw(lattice, occupancy, s))
             .collect();
         let mut sum = 0.0;
         for s in 0..occupancy.len() {
@@ -682,9 +986,13 @@ impl Energetics for Martinez2012 {
         vacancy_site: usize,
         atom_site: usize,
     ) -> f64 {
-        if occupancy.len() != lattice.site_count()
+        if lattice.cells().iter().any(|&c| c < MIN_CELLS)
+            || occupancy.len() != lattice.site_count()
             || vacancy_site >= occupancy.len()
             || atom_site >= occupancy.len()
+            || vacancy_site == atom_site
+            || occupancy[vacancy_site] != Species::Vacancy
+            || occupancy[atom_site] == Species::Vacancy
         {
             return f64::NAN;
         }
@@ -697,8 +1005,15 @@ impl Energetics for Martinez2012 {
     }
 
     fn swap_delta(&self, lattice: &BccLattice, occupancy: &[Species], i: usize, j: usize) -> f64 {
-        if occupancy.len() != lattice.site_count() || i >= occupancy.len() || j >= occupancy.len() {
+        if lattice.cells().iter().any(|&c| c < MIN_CELLS)
+            || occupancy.len() != lattice.site_count()
+            || i >= occupancy.len()
+            || j >= occupancy.len()
+        {
             return f64::NAN;
+        }
+        if i == j || occupancy[i] == occupancy[j] {
+            return 0.0;
         }
         self.local_delta(
             lattice,
@@ -715,8 +1030,8 @@ impl Energetics for Martinez2012 {
         vacancy_site: usize,
         atom_site: usize,
     ) -> f64 {
-        let raw = self.barrier_raw(lattice, occupancy, vacancy_site, atom_site);
-        let de = self.exchange_delta(lattice, occupancy, vacancy_site, atom_site);
+        let (raw, de) =
+            self.raw_barrier_and_exchange_delta(lattice, occupancy, vacancy_site, atom_site);
         if !raw.is_finite() || !de.is_finite() {
             return f64::NAN;
         }

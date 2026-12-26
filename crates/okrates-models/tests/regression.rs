@@ -1,6 +1,10 @@
 //! Deterministic regression pins: short seeded trajectories as `(event, time.to_bits())`
 //! and reduced-size vacancy/Fe–Cr diffusivity estimators as `f64::to_bits()`.
 
+// Pinned seeds and expected values were recorded with deprecated seed-only helpers
+// (`random_state`, `random_sites`, `run_replicas`); keeping them keeps those results reproducible.
+#![allow(deprecated)]
+
 use okrates_core::ensemble::run_replicas;
 use okrates_core::{IncrementalSimulation, Simulation, Step};
 use okrates_models::bcc::BccLattice;

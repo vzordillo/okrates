@@ -30,8 +30,12 @@ keeping the recorded seeds and estimators.
 import math
 import sys
 import time
+from typing import NoReturn
 
 import okrates
+
+USAGE = "usage: fecr_martinez_comparison.py JUMPS_PER_REPLICA RUNS [SUBSET]"
+_U64_LIMIT = 1 << 64
 
 K_B = 1.380649e-23 / 1.602176634e-19  # Boltzmann constant, eV/K
 CELLS = (6, 6, 6)
@@ -50,37 +54,68 @@ POINTS = [(2, 1000 / v) for v in (1.0, 1.1, 1.2, 1.3)] + [
 ]
 
 
-def main() -> None:
-    jumps = float(sys.argv[1])
-    runs = int(sys.argv[2])
-    subset = sys.argv[3] if len(sys.argv) > 3 else "all"
-    points = POINTS if subset == "all" else POINTS[: int(subset)]
+def usage() -> NoReturn:
+    print(USAGE, file=sys.stderr)
+    sys.exit(2)
 
-    print(f"# N={N} anneal_sweeps={ANNEAL_SWEEPS} jumps/replica~{jumps:g} runs={runs} k_count={K_COUNT}")
-    print(
-        "# cr T 1000/T  Gamma0  D_Fe/a2 se  D_Cr/a2 se  D_v se  f se  ratioCr/Fe se  "
-        "f_kmc=N*D_Fe/Gamma0  D_Fe_eq/a2  D_Cr_eq/a2  mean_jumps floor_activations wall_s"
-    )
+
+def main() -> None:
+    args = sys.argv[1:]
+    if any(arg in ("-h", "--help") for arg in args) or not 2 <= len(args) <= 3:
+        usage()
+    try:
+        jumps = float(args[0])
+        runs = int(args[1])
+    except ValueError:
+        usage()
+    if not math.isfinite(jumps) or jumps <= 0.0 or runs < 2 or runs >= _U64_LIMIT:
+        usage()
+    subset = args[2] if len(args) == 3 else "all"
+    if subset == "all":
+        points = POINTS
+    else:
+        try:
+            subset_n = int(subset)
+        except ValueError:
+            usage()
+        if not 1 <= subset_n <= len(POINTS):
+            usage()
+        points = POINTS[:subset_n]
+
+    printed_header = False
     for i, (cr, temp) in enumerate(points):
         kt = K_B * temp
         gamma0 = NU * math.exp(DS_MIG) * math.exp(-DH_MIG / kt)  # vacancy jump rate in pure Fe
         c_vac = math.exp(DS_FORM) * math.exp(-DH_FORM / kt)  # equilibrium vacancy fraction
         t0 = time.time()
-        r = okrates.run_fecr_diffusion(
-            lattice=okrates.LatticeConfig(cells=CELLS, lattice_parameter_m=1.0),
-            energetics=okrates.Martinez2012Config(),
-            cr_count=cr,
-            temperature_k=temp,
-            sampling=okrates.SamplingConfig(
-                t_end=jumps / (8 * gamma0),
-                sample_count=K_COUNT,
-                t_equil=0.0,
-                fit_method="origin_slope",
-            ),
-            runs=runs,
-            seed=8_000_000 + 1000 * i,
-            anneal=okrates.AnnealConfig(sweeps=ANNEAL_SWEEPS),
-        )
+        try:
+            r = okrates.run_fecr_diffusion(
+                lattice=okrates.LatticeConfig(cells=CELLS, lattice_parameter_m=1.0),
+                energetics=okrates.Martinez2012Config(),
+                cr_count=cr,
+                temperature_k=temp,
+                sampling=okrates.SamplingConfig(
+                    t_end=jumps / (8 * gamma0),
+                    sample_count=K_COUNT,
+                    t_equil=0.0,
+                    fit_method="origin_slope",
+                ),
+                runs=runs,
+                seed=8_000_000 + 1000 * i,
+                anneal=okrates.AnnealConfig(sweeps=ANNEAL_SWEEPS),
+            )
+        except (ValueError, OverflowError, RuntimeError) as error:
+            print(f"error: {error}", file=sys.stderr)
+            sys.exit(1)
+        if not printed_header:
+            print(
+                f"# N={N} anneal_sweeps={ANNEAL_SWEEPS} jumps/replica~{jumps:g} runs={runs} k_count={K_COUNT}"
+            )
+            print(
+                "# cr T 1000/T  Gamma0  D_Fe/a2 se  D_Cr/a2 se  D_v se  f se  ratioCr/Fe se  "
+                "f_kmc=N*D_Fe/Gamma0  D_Fe_eq/a2  D_Cr_eq/a2  mean_jumps floor_activations wall_s"
+            )
+            printed_header = True
         ratio = r.D_Cr_over_D_Fe
         ratio_se = r.D_Cr_over_D_Fe_se
         print(

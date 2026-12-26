@@ -1,5 +1,9 @@
 //! Integration tests for single-defect [`FeCrRis`] transport.
 
+// Pinned seeds and expected values were recorded with deprecated seed-only helpers
+// (`random_state`, `random_sites`, `run_replicas`); keeping them keeps those results reproducible.
+#![allow(deprecated)]
+
 use okrates_core::{
     DirectCatalog, Engine, KmcRng, SampleGrid, SamplingError, Simulation, Step, SumTreeCatalog,
 };
@@ -526,6 +530,15 @@ fn t6_validation_and_error_guards() {
         ),
         Err(RisTransportError::SampleAllocation(usize::MAX))
     ));
+    for huge_runs in [1_u64 << 62, u64::MAX] {
+        let err = run_ris_transport(&m_ok, DefectKind::Vacancy, 10, 1, huge_runs, &cfg)
+            .expect_err("oversized replica buffer must fail without panicking");
+        assert!(
+            matches!(err, RisTransportError::ReplicaAllocation(r) if r == huge_runs),
+            "runs={huge_runs}: {err:?}"
+        );
+        assert!(err.to_string().contains("cannot allocate ensemble results"));
+    }
     let n = m_ok.lattice().site_count();
     assert!(matches!(
         run_ris_transport(&m_ok, DefectKind::Vacancy, n, 1, 2, &cfg),

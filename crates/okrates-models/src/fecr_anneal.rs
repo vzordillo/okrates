@@ -167,7 +167,7 @@ impl<'a, E: Energetics> KawasakiAnnealer<'a, E> {
                 let u = self.rng.open01();
                 let delta = energetics.swap_delta(lattice, &self.occupancy, self.fe[a], self.cr[b]);
                 self.attempts += 1;
-                if u < (-delta / kt).exp() {
+                if delta <= 0.0 || u < (-delta / kt).exp() {
                     self.occupancy.swap(self.fe[a], self.cr[b]);
                     std::mem::swap(&mut self.fe[a], &mut self.cr[b]);
                     let prev = self.current_energy;

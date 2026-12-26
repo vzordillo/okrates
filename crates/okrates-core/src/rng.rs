@@ -69,6 +69,16 @@ impl KmcRng {
         ((self.open01() * len as f64) as usize).min(len - 1)
     }
 
+    #[inline]
+    pub(crate) fn word_pos(&self) -> u128 {
+        self.inner.get_word_pos()
+    }
+
+    #[inline]
+    pub(crate) fn rewind(&mut self, word_pos: u128) {
+        self.inner.set_word_pos(word_pos);
+    }
+
     pub(crate) fn export_state(&self) -> ([u8; 32], u64, u128) {
         (
             self.inner.get_seed(),
@@ -152,5 +162,37 @@ mod tests {
                 assert_eq!(original.open01().to_bits(), rebuilt.open01().to_bits());
             }
         }
+    }
+
+    #[test]
+    fn rewind_matches_fresh_stream_across_chacha_block_boundaries() {
+        for stream in [0_u64, 5, u64::MAX] {
+            for steps in 0..=200 {
+                let mut rng = KmcRng::with_stream(42, stream);
+                for _ in 0..steps {
+                    rng.open01();
+                }
+                let pos = rng.word_pos();
+                let before_export = rng.export_state();
+                let expected: Vec<u64> = (0..18).map(|_| rng.open01().to_bits()).collect();
+
+                rng.rewind(pos);
+                assert_eq!(rng.export_state(), before_export);
+                let replayed: Vec<u64> = (0..18).map(|_| rng.open01().to_bits()).collect();
+                assert_eq!(replayed, expected, "stream={stream}, steps={steps}");
+            }
+        }
+
+        let mut replica = KmcRng::for_replica(123, 99, StreamRole::Dynamics);
+        for _ in 0..31 {
+            replica.open01();
+        }
+        let pos = replica.word_pos();
+        let expected = [replica.open01().to_bits(), replica.open01().to_bits()];
+        replica.rewind(pos);
+        assert_eq!(
+            [replica.open01().to_bits(), replica.open01().to_bits()],
+            expected
+        );
     }
 }

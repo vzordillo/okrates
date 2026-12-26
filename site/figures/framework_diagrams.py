@@ -69,7 +69,7 @@ transaction = [
 ]
 stages = [
     (3, 54, "total R"), (69, 52, "R = 0?"), (133, 57, "counter"),
-    (202, 70, "save RNG"), (284, 61, "select (u)"), (357, 54, "wait (v)"),
+    (202, 70, "save RNG"), (284, 61, "select (v)"), (357, 54, "wait (u)"),
     (423, 42, "hook"), (477, 75, "apply + update"), (573, 64, "commit"),
 ]
 for i, (x, width, title) in enumerate(stages):

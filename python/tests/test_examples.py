@@ -118,3 +118,73 @@ def test_first_simulation_example_matches_rust():
     for key in ("rate", "d_exact", "d_hat", "se", "z"):
         assert math.isclose(float(py[key]), float(rust[key]), rel_tol=1e-12), key
     print("bitwise equal Rust/Python:", all(float(py[k]) == float(rust[k]) for k in py))
+
+
+def _assert_cli_error(script: Path, args: list[str], expected_code: int, prefix: str) -> None:
+    res = subprocess.run(
+        [sys.executable, str(script), *args],
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == expected_code, (args, res.returncode, res.stdout, res.stderr)
+    assert res.stdout == "", (args, res.stdout)
+    assert res.stderr.startswith(prefix), (args, res.stderr)
+
+
+def test_python_examples_cli_argument_validation():
+    for bad_vac in (
+        ["-h"],
+        ["--help"],
+        ["0", "10"],
+        ["-1", "10"],
+        ["3", "0"],
+        ["3", "-5"],
+        ["x"],
+        ["3", "10", "extra"],
+    ):
+        _assert_cli_error(EXAMPLE, bad_vac, 2, "usage: vacancy_diffusivity.py")
+    _assert_cli_error(EXAMPLE, ["1", str(2**62)], 1, "error: ")
+
+    for bad_cmp in (
+        [],
+        ["100"],
+        ["-h"],
+        ["--help"],
+        ["100", "2", "--help"],
+        ["0", "2"],
+        ["-10", "2"],
+        ["nan", "2"],
+        ["100", "1"],
+        ["100", "-2"],
+        ["100", "2", "0"],
+        ["100", "2", "-1"],
+        ["100", "2", "9"],
+        ["100", "2", "bad"],
+        ["100", "2", "1", "extra"],
+    ):
+        _assert_cli_error(FECR_EXAMPLE, bad_cmp, 2, "usage: fecr_martinez_comparison.py")
+    _assert_cli_error(FECR_EXAMPLE, ["100", str(2**62), "1"], 1, "error: ")
+
+    for bad_sens in (
+        [],
+        ["-h"],
+        ["--help"],
+        ["909.1", "2", "4"],
+        ["909.1", "2", "-1", "2e3"],
+        ["909.1", "2", "1", "2e3"],
+        ["909.1", "-1", "4", "2e3"],
+        ["0", "2", "4", "2e3"],
+        ["909.1", "2", "4", "0"],
+        ["909.1", "2", "4", "2e3", "0"],
+        ["909.1", "2", "4", "2e3", "1", "-1"],
+        ["909.1", "2", "4", "2e3", "1", str(2**64)],
+        ["909.1", "2", "4", "2e3", "1", "7", "6"],
+        ["909.1", "2", "4", "2e3", "1", "7", "0,0"],
+        ["909.1", "2", "4", "2e3", "1", "7", "²"],
+        ["909.1", "2", "4", "2e3", "1", "7", "０"],
+        ["909.1", "2", "4", "2e3", "1", "7", "all", "steps"],
+        ["909.1", "2", "4", "2e3", "1", "7", "all", "seconds", "extra"],
+    ):
+        _assert_cli_error(SENSITIVITY_EXAMPLE, bad_sens, 2, "usage: fecr_martinez_sensitivity.py")
+    _assert_cli_error(SENSITIVITY_EXAMPLE, ["909.1", "500", "4", "2e3"], 1, "error: ")
+    _assert_cli_error(SENSITIVITY_EXAMPLE, ["909.1", "2", str(2**62), "2e3"], 1, "error: ")

@@ -31,7 +31,7 @@ and $N_S+N_{ES}+N_P=80$. This check would catch a missing product increment,
 but would miss an incorrect binding rate.
 
 ```{raw} html
-<figure class="ok-figure" aria-label="Enzyme reaction network populations over time">
+<figure class="ok-figure">
 ```
 
 ```{raw} html
@@ -39,7 +39,9 @@ but would miss an incorrect binding rate.
 ```
 
 ```{raw} html
-</figure>
+<figcaption>Mean species counts over t ∈ [0, 30] across 64 replicas (E₀ = 20,
+S₀ = 80, k<sub>b</sub> = 0.02, k<sub>u</sub> = 0.5, k<sub>c</sub> = 0.4;
+example <code>reaction_network</code>).</figcaption></figure>
 ```
 
 ## Ion transport with site exclusion
@@ -58,7 +60,7 @@ Occupied destinations now block moves and the tracer and collective
 coefficients can differ. Exclusion alone omits long-range electrostatics.
 
 ```{raw} html
-<figure class="ok-figure" aria-label="Transport versus ion occupancy on the FCC lattice">
+<figure class="ok-figure">
 ```
 
 ```{raw} html
@@ -66,7 +68,9 @@ coefficients can differ. Exclusion alone omits long-range electrostatics.
 ```
 
 ```{raw} html
-</figure>
+<figcaption>Normalized collective and tracer diffusivities and Haven ratio
+H<sub>R</sub> against site occupancy θ on a 4 × 4 × 4 FCC box (256 sites,
+256 replicas per point; example <code>ionic_diffusion</code>).</figcaption></figure>
 ```
 
 ## Surface reactions
@@ -85,7 +89,7 @@ CO, O and vacant fractions sum to one. The archived run gives roughly
 Increase the measurement time to assess the transient.
 
 ```{raw} html
-<figure class="ok-figure" aria-label="Surface coverages and CO₂ turnover">
+<figure class="ok-figure">
 ```
 
 ```{raw} html
@@ -93,5 +97,8 @@ Increase the measurement time to assess the transient.
 ```
 
 ```{raw} html
-</figure>
+<figcaption>Endpoint surface coverages and cumulative [0, 0.5 s] CO₂ turnover
+frequency across p<sub>CO</sub> = 0.1–16 bar at p<sub>O₂</sub> = 1 bar and
+550 K on an 8 × 8 square lattice (32 replicas per point; example
+<code>surface_catalysis</code>).</figcaption></figure>
 ```

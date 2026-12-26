@@ -1,7 +1,7 @@
 //! Round-trip output for the Python parity test: the observables of one Fe–Cr
 //! composition with illustrative parameters, optionally pre-annealed.
 //!
-//! Usage: `fecr_observables <cr_count> <seed_base> <runs>=2 <anneal_sweeps>`.
+//! Usage: `fecr_observables <cr_count> <seed_base> <runs> <anneal_sweeps>` (`runs >= 2`).
 
 use std::env;
 
@@ -11,7 +11,7 @@ use okrates_models::fecr_diffusion::{run_composition, summarize};
 use okrates_models::vacancy::BOLTZMANN_EV_PER_K;
 
 fn usage() -> ! {
-    eprintln!("usage: fecr_observables <cr_count> <seed_base> <runs>=2 <anneal_sweeps>");
+    eprintln!("usage: fecr_observables <cr_count> <seed_base> <runs> <anneal_sweeps> (runs >= 2)");
     std::process::exit(2);
 }
 

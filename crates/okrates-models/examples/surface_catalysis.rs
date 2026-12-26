@@ -94,6 +94,15 @@ struct ReplicaOutcome {
 
 fn main() {
     let args = parse();
+    if Vec::<Result<ReplicaOutcome, String>>::new()
+        .try_reserve_exact(args.runs)
+        .is_err()
+    {
+        fail(format!(
+            "cannot allocate ensemble results for {} replicas",
+            args.runs
+        ));
+    }
     let lattice =
         PeriodicLattice::square_2d([args.nx, args.ny], 2.8e-10).unwrap_or_else(|err| fail(err));
     let sites = lattice.site_count();

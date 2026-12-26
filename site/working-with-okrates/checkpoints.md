@@ -44,6 +44,7 @@ The test `checkpoint_resume_example_matches_uninterrupted` runs it.
 pub trait Checkpointable: Model {
     const MODEL_ID: &'static str;
     fn encode_params(&self, out: &mut Vec<u8>);
+    fn legacy_params(&self) -> Vec<Vec<u8>> { Vec::new() }
     fn encode_state(&self, state: &Self::State, out: &mut Vec<u8>);
     fn decode_state(&self, bytes: &[u8])
         -> Result<Self::State, Box<dyn Error + Send + Sync>>;
@@ -51,11 +52,13 @@ pub trait Checkpointable: Model {
 ```
 
 `MODEL_ID` names the model type. `encode_params` writes every parameter
-that affects the dynamics; `resume` compares these bytes with the bytes
-the new model writes, so they must be deterministic. `decode_state` must
-reject malformed input with an error rather than panic. Randomness owned
-by the model, such as the defect-creation generator of the
-radiation-induced segregation model, belongs in the state.
+that affects the dynamics; `resume` accepts these bytes or any earlier
+encoding returned by `legacy_params()` (writing `encode_params` on
+subsequent checkpoints), so parameter encodings must be deterministic.
+`decode_state` must reject malformed input with an error rather than
+panic. Randomness owned by the model, such as the defect-creation
+generator of the radiation-induced segregation model, belongs in the
+state.
 
 ## Format, version 2
 
@@ -96,7 +99,7 @@ gives `Truncated` wherever it occurs; the other checks run in this order:
 | $t$ is finite and not negative | `InvalidTime(t)` |
 | $(t, c)$ is a valid normalised clock | `InvalidCompensation { time, comp }` |
 | model id equals `MODEL_ID` | `ModelMismatch` |
-| parameter bytes equal the new model's `encode_params` | `ParamsMismatch` |
+| parameter bytes equal `encode_params` or an entry in `legacy_params()` | `ParamsMismatch` |
 | word position is within the stream | `InvalidState` |
 | `decode_state` accepts the state bytes | `InvalidState(source)` |
 

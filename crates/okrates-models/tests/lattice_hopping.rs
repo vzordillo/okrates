@@ -1133,4 +1133,21 @@ fn t4_reversible_undo_checkpoint_roundtrip_and_validation_errors() {
         IncrementalSimulation::new(m_zero_hop, st_four, 9),
         Err(SimError::InvalidRate { .. })
     ));
+
+    // Subnormal positive temperatures where `k_B * T` underflows to 0.0 are rejected upfront.
+    for subnormal_t in [f64::from_bits(1), 1.0e-320] {
+        assert_eq!(BOLTZMANN_EV_PER_K * subnormal_t, 0.0);
+        assert!(matches!(
+            LatticeHopping::with_energetics(
+                sc.clone(),
+                vec![0.0],
+                vec![PathwayParams {
+                    attempt_frequency_hz: 1.0e13,
+                    migration_barrier_ev: 1.0e-323,
+                }],
+                subnormal_t,
+            ),
+            Err(LatticeHoppingError::InvalidTemperature(t)) if t.to_bits() == subnormal_t.to_bits()
+        ));
+    }
 }

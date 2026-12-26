@@ -259,6 +259,10 @@ where
         self.0.encode_params(out);
     }
 
+    fn legacy_params(&self) -> Vec<Vec<u8>> {
+        self.0.legacy_params()
+    }
+
     fn encode_state(&self, state: &Self::State, out: &mut Vec<u8>) {
         self.0.encode_state(state, out);
     }

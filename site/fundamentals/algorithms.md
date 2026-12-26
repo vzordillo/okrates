@@ -2,7 +2,7 @@
 
 The step derived in the [previous chapters](event-selection.md) is one of
 several algorithms that sample the same Markov jump process. They differ
-in cost, not in the law they sample. Which one okrates uses, and why?
+in cost, not in the law they sample. Which one does okrates use, and why?
 
 ## Three ways to take one step
 
@@ -47,7 +47,7 @@ the same selection for the same random numbers up to rounding:
 
 | Catalog | Selection | Update after an event that changes $k$ rates | Best for |
 | --- | --- | --- | --- |
-| `DirectCatalog` | linear scan of cumulative rates, $O(M)$ | re-enumerate all events, $O(M)$ | small $M$, or events that change most rates |
+| `DirectCatalog` | binary search on cumulative prefix sums, $O(\log M)$ | re-enumerate and prefix-sum all events, $O(M)$ | small $M$, or events that change most rates |
 | `SumTreeCatalog` | descent of a binary tree of partial sums, $O(\log M)$ | refresh $k$ leaves and their ancestors, $O(k\log M)$ | large $M$ with local changes, such as lattice models |
 
 The sum tree needs a model that knows which event slots an event affects
@@ -74,7 +74,8 @@ commands and the numbers are in the README performance section.</figcaption></fi
 - Few events, or events whose rates all change after each step (for
   example a global field): `DirectCatalog` is simpler and as fast.
 - Many events with local changes: `SumTreeCatalog`. On the benchmark above
-  it stays near constant cost while the direct scan grows linearly in $M$.
+  it stays near constant cost while `DirectCatalog`'s prefix-sum rebuild
+  grows linearly in $M$.
 - Either way, test the incremental model against a fresh enumeration; the
   engine's conformance tests do this for the models shipped with okrates.
 

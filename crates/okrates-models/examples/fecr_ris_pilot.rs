@@ -70,11 +70,15 @@ fn parse() -> Args {
     };
     while i < argv.len() {
         match argv[i].as_str() {
-            "--temperature" => temperature = next(&mut i).parse::<f64>().ok(),
-            "--k0" => k0 = next(&mut i).parse::<f64>().ok(),
-            "--dpa-end" => dpa_end = next(&mut i).parse::<f64>().ok(),
-            "--capacity" => capacity = next(&mut i).parse::<usize>().ok(),
-            "--seed" => seed = next(&mut i).parse::<u64>().ok(),
+            "--temperature" => {
+                temperature = Some(next(&mut i).parse::<f64>().unwrap_or_else(|_| usage()));
+            }
+            "--k0" => k0 = Some(next(&mut i).parse::<f64>().unwrap_or_else(|_| usage())),
+            "--dpa-end" => dpa_end = Some(next(&mut i).parse::<f64>().unwrap_or_else(|_| usage())),
+            "--capacity" => {
+                capacity = Some(next(&mut i).parse::<usize>().unwrap_or_else(|_| usage()));
+            }
+            "--seed" => seed = Some(next(&mut i).parse::<u64>().unwrap_or_else(|_| usage())),
             "--report-every-steps" => {
                 report_every = next(&mut i).parse().unwrap_or_else(|_| usage());
             }
@@ -89,7 +93,15 @@ fn parse() -> Args {
     }
     match (temperature, k0, dpa_end, capacity, seed) {
         (Some(temperature), Some(k0), Some(dpa_end), Some(capacity), Some(seed))
-            if k0 > 0.0 && dpa_end.is_finite() && dpa_end > 0.0 && report_every > 0 =>
+            if temperature.is_finite()
+                && temperature > 0.0
+                && k0.is_finite()
+                && k0 > 0.0
+                && dpa_end.is_finite()
+                && dpa_end > 0.0
+                && capacity >= 2
+                && !cells.contains(&0)
+                && report_every > 0 =>
         {
             Args {
                 temperature,

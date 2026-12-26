@@ -126,6 +126,9 @@ fn catalog_scaling_small() {
 
 #[test]
 fn catalog_scaling_bad_environment() {
+    let usage = "usage: catalog_scaling (env: MAX_M, STEP_BUDGET)";
+    assert_usage_error(example("catalog_scaling").arg("--help"), usage);
+    assert_usage_error(example("catalog_scaling").arg("32"), usage);
     assert_usage_error(
         example("catalog_scaling").env("MAX_M", "0"),
         "MAX_M must be an integer >= 1",
@@ -360,5 +363,20 @@ fn uncertainty_lognormal_matches_exact_variance() {
     assert!(z.abs() < 5.0, "{stdout}");
     for key in ["first_order", "mean", "q05", "q50", "q95"] {
         assert!(summary[key].is_finite(), "{stdout}");
+    }
+}
+
+#[test]
+fn fixed_parameter_examples_reject_unexpected_arguments() {
+    for name in [
+        "master_equation",
+        "sensitivity_two_state",
+        "uncertainty_lognormal",
+        "sampling_grid",
+        "checkpoint_resume",
+    ] {
+        let usage = format!("usage: {name}");
+        assert_usage_error(example(name).arg("--help"), &usage);
+        assert_usage_error(example(name).arg("extra"), &usage);
     }
 }
