@@ -31,8 +31,8 @@ jupyter-core==5.9.1
 kiwisolver==1.5.1
 latexcodec==3.0.1
 lazy-importer==0.1.0
-linkify-it-py==2.2.0
-markdown-it-py==4.3.0
+linkify-it-py==2.2.2
+markdown-it-py==4.4.0
 markupsafe==3.0.4
 matplotlib==3.11.2
 matplotlib-inline==0.2.2
@@ -57,9 +57,9 @@ pybtex==0.26.1
 pybtex-docutils==1.0.3
 pydata-sphinx-theme==0.25.0
 pygments==2.21.0
-pyparsing==3.3.3
+pyparsing==3.3.4
 python-dateutil==4.0.0
-pyyaml==6.0.4
+pyyaml==6.0.5
 pyzmq==27.3.0
 referencing==0.37.0
 requests==2.34.2
@@ -85,6 +85,6 @@ tornado==6.6.2
 traitlets==5.16.1
 typing-extensions==4.16.0
 tzdata==2026.6
-urllib3==2.8.0
+urllib3==2.8.1
 wcwidth==0.9.6
 zipp==4.1.2
