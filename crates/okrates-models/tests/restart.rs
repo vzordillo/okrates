@@ -1,5 +1,9 @@
 //! Checkpoint and restart tests across VacancyDiffusion and FeCrModel energetics backends.
 
+// Pinned seeds and expected values were recorded with deprecated seed-only helpers
+// (`random_state`, `random_sites`, `run_replicas`); keeping them keeps those results reproducible.
+#![allow(deprecated)]
+
 use okrates_core::reference::GraphRandomWalk;
 use okrates_core::{CheckpointError, Checkpointable, Simulation, Step};
 use okrates_models::bcc::BccLattice;
@@ -100,51 +104,96 @@ fn fecr_martinez_resumed_trajectory_matches_uninterrupted() {
     );
 }
 
+fn tabulated_set() -> BarrierSet {
+    BarrierSet::new(
+        "tab",
+        1e-9,
+        vec![
+            BarrierRecord {
+                id: "fe".to_string(),
+                migrating_species: "Fe".to_string(),
+                env_key: "*".to_string(),
+                forward_barrier_ev: 0.65,
+                reverse_barrier_ev: 0.65,
+                delta_energy_ev: 0.0,
+                attempt_frequency_hz: 1e13,
+                reverse_attempt_frequency_hz: None,
+                barrier_std_ev: None,
+                temp_range_k: None,
+                provenance: None,
+            },
+            BarrierRecord {
+                id: "cr".to_string(),
+                migrating_species: "Cr".to_string(),
+                env_key: "*".to_string(),
+                forward_barrier_ev: 0.58,
+                reverse_barrier_ev: 0.58,
+                delta_energy_ev: 0.0,
+                attempt_frequency_hz: 1e13,
+                reverse_attempt_frequency_hz: None,
+                barrier_std_ev: None,
+                temp_range_k: None,
+                provenance: None,
+            },
+        ],
+    )
+    .unwrap()
+}
+
+fn make_tabulated() -> FeCrModel<TabulatedEnergetics> {
+    FeCrModel::new(
+        BccLattice::new([3, 3, 3]).unwrap(),
+        TabulatedEnergetics::new(tabulated_set()).unwrap(),
+        1e13,
+        800.0,
+    )
+    .unwrap()
+}
+
 #[test]
 fn fecr_tabulated_resumed_trajectory_matches_uninterrupted() {
-    let make_tabulated = || {
-        let set = BarrierSet::new(
-            "tab",
-            1e-9,
-            vec![
-                BarrierRecord {
-                    id: "fe".to_string(),
-                    migrating_species: "Fe".to_string(),
-                    env_key: "*".to_string(),
-                    forward_barrier_ev: 0.65,
-                    reverse_barrier_ev: 0.65,
-                    delta_energy_ev: 0.0,
-                    attempt_frequency_hz: 1e13,
-                    reverse_attempt_frequency_hz: None,
-                    barrier_std_ev: None,
-                    temp_range_k: None,
-                    provenance: None,
-                },
-                BarrierRecord {
-                    id: "cr".to_string(),
-                    migrating_species: "Cr".to_string(),
-                    env_key: "*".to_string(),
-                    forward_barrier_ev: 0.58,
-                    reverse_barrier_ev: 0.58,
-                    delta_energy_ev: 0.0,
-                    attempt_frequency_hz: 1e13,
-                    reverse_attempt_frequency_hz: None,
-                    barrier_std_ev: None,
-                    temp_range_k: None,
-                    provenance: None,
-                },
-            ],
-        )
-        .unwrap();
-        FeCrModel::new(
-            BccLattice::new([3, 3, 3]).unwrap(),
-            TabulatedEnergetics::new(set).unwrap(),
-            1e13,
-            800.0,
-        )
-        .unwrap()
-    };
     verify_roundtrip(make_tabulated, |m| m.random_state(11, 77).unwrap());
+}
+
+/// Replaces the one occurrence of `from` in `bytes` with `to` (same length).
+fn replace_once(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
+    assert_eq!(from.len(), to.len());
+    let hits: Vec<usize> = (0..=bytes.len() - from.len())
+        .filter(|&i| &bytes[i..i + from.len()] == from)
+        .collect();
+    assert_eq!(hits.len(), 1);
+    let mut out = bytes.to_vec();
+    out[hits[0]..hits[0] + to.len()].copy_from_slice(to);
+    out
+}
+
+#[test]
+#[allow(deprecated)]
+fn fecr_tabulated_resumes_checkpoints_with_the_legacy_json_digest() {
+    let set = tabulated_set();
+    let canonical = set.canonical_sha256();
+    let legacy = set.content_sha256().unwrap();
+    assert_ne!(canonical, legacy);
+
+    let model = make_tabulated();
+    assert_eq!(model.energetics().barrier_set_sha256(), canonical);
+    let state = model.random_state(11, 77).unwrap();
+    let mut reference = Simulation::new(model, state, SEED);
+    advance(&mut reference, 20);
+    let current = reference.checkpoint();
+    // A checkpoint as written before the canonical digest: same bytes, legacy digest in params.
+    let old = replace_once(&current, canonical.as_bytes(), legacy.as_bytes());
+
+    let mut resumed = Simulation::resume(make_tabulated(), &old).unwrap();
+    assert_eq!(advance(&mut resumed, 30), advance(&mut reference, 30));
+    // The next checkpoint records the canonical digest.
+    assert_eq!(resumed.checkpoint(), reference.checkpoint());
+
+    let wrong = replace_once(&current, canonical.as_bytes(), &[b'0'; 64]);
+    assert!(matches!(
+        Simulation::resume(make_tabulated(), &wrong),
+        Err(CheckpointError::ParamsMismatch)
+    ));
 }
 
 #[test]

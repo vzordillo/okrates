@@ -8,8 +8,8 @@ use std::fmt;
 use okrates_core::ensemble::run_ensemble;
 use okrates_core::reference::{CoupledGraphWalk, EdgeRateTable, GraphRandomWalk, GraphTopology};
 use okrates_core::testing::{
-    absorbing_escape_cdf, chi2_statistic, chi2_upper_quantile, ks_pvalue, ks_statistic, mat_exp,
-    solve_stationary_ctmc,
+    absorbing_escape_cdf, chi2_statistic, chi2_upper_quantile, gamma_q, ks_pvalue, ks_statistic,
+    ln_gamma, mat_exp, solve_stationary_ctmc,
 };
 use okrates_core::{
     AbsorptionPolicy, Clock, CoupledModel, EnumeratedTopology, IncrementalModel,
@@ -898,4 +898,123 @@ fn sub_ulp_rare_channels_tree_grouping_vs_direct_sequential_sum() {
     assert_eq!(tree_interleaved.total(), 2.0);
     assert_eq!(tree_interleaved.select(0.25), 0);
     assert_eq!(tree_interleaved.select(u_tail), 2);
+}
+
+#[test]
+fn mat_exp_decaying_modes_and_overflow_preserve_accuracy() {
+    for x in [50.0_f64, 60.0, 70.0, 75.0, 100.0] {
+        let got = mat_exp(&[vec![-x]])[0][0];
+        let exact = (-x).exp();
+        let rel = (got - exact).abs() / exact;
+        assert!(
+            rel < 1e-14,
+            "x={x}: got={got:e}, exact={exact:e}, rel={rel:e}"
+        );
+    }
+
+    // Coupled decaying symmetric 2x2: exp([[-75, 1], [1, -75]]) = e^-75 [[cosh 1, sinh 1], [sinh 1, cosh 1]].
+    let sym = mat_exp(&[vec![-75.0, 1.0], vec![1.0, -75.0]]);
+    let decay = (-75.0_f64).exp();
+    let diag_exact = decay * 1.0_f64.cosh();
+    let off_exact = decay * 1.0_f64.sinh();
+    for (label, got, exact) in [
+        ("[0][0]", sym[0][0], diag_exact),
+        ("[0][1]", sym[0][1], off_exact),
+        ("[1][0]", sym[1][0], off_exact),
+        ("[1][1]", sym[1][1], diag_exact),
+    ] {
+        let rel = (got - exact).abs() / exact;
+        assert!(
+            rel < 1e-14,
+            "{label}: got={got:e}, exact={exact:e}, rel={rel:e}"
+        );
+    }
+
+    // Closed zero-sum CTMC generator with a strongly decaying transient mode.
+    let closed = mat_exp(&[vec![-75.0, 75.0], vec![0.0, 0.0]]);
+    let rel = (closed[0][0] - decay).abs() / decay;
+    assert!(
+        rel < 1e-14,
+        "closed[0][0]={:e}, exact={decay:e}, rel={rel:e}",
+        closed[0][0]
+    );
+    assert_eq!(closed[0][1], 1.0);
+    assert_eq!(closed[1], vec![0.0, 1.0]);
+
+    // Overflowing positive modes must yield +inf, not NaN from inf * 0 in Dd::mul.
+    assert_eq!(mat_exp(&[vec![1000.0]]), vec![vec![f64::INFINITY]]);
+    assert_eq!(
+        mat_exp(&[vec![1000.0, 0.0], vec![0.0, 0.0]]),
+        vec![vec![f64::INFINITY, 0.0], vec![0.0, 1.0]]
+    );
+}
+
+#[test]
+fn gamma_q_large_a_ln_gamma_tiny_z_and_ks_pvalue_subnormal_d() {
+    // R2-CORE-3: ln_gamma reflection formula must not overflow PI / sin(PI * z) for tiny z.
+    let lg = ln_gamma(1e-310);
+    let lg_expected = -(1e-310_f64.ln());
+    assert!(lg.is_finite(), "ln_gamma(1e-310) = {lg}");
+    assert!(
+        (lg - lg_expected).abs() / lg_expected < 1e-12,
+        "ln_gamma(1e-310) = {lg}, expected ≈ {lg_expected}"
+    );
+
+    // R2-CORE-3: Temme uniform asymptotic expansion for large a (incl. a >= 2^53).
+    let two_pi = 2.0 * std::f64::consts::PI;
+    for a in [1e7_f64, 1e8, (1_u64 << 53) as f64] {
+        let q = gamma_q(a, a);
+        let asym = 0.5 - (1.0 / 3.0 + 1.0 / (540.0 * a)) / (two_pi.sqrt() * a.sqrt());
+        assert!(q.is_finite() && q < 0.5, "gamma_q({a:e}, {a:e}) = {q}");
+        assert!(
+            (q - asym).abs() < 1e-12,
+            "gamma_q({a:e}, {a:e}) = {q:.15e}, asym = {asym:.15e}"
+        );
+    }
+    assert_eq!(gamma_q(1e100, 1e100), 0.5);
+
+    // Check continuity across the a = 1e5 handoff and tail accuracy at z = +4 sigma.
+    let q_below = gamma_q(99_999.0, 99_999.0);
+    let q_at = gamma_q(1e5, 1e5);
+    assert!(
+        (q_at - q_below).abs() < 1e-8,
+        "discontinuity at a=1e5: {q_below:.15e} vs {q_at:.15e}"
+    );
+    let q_tail = gamma_q(1e5, 1e5 + 4.0 * 1e5_f64.sqrt());
+    let q_tail_exact = 3.383_811_638_688_038e-5;
+    assert!(
+        (q_tail - q_tail_exact).abs() / q_tail_exact < 1e-11,
+        "tail gamma_q={q_tail:.15e}, exact={q_tail_exact:.15e}"
+    );
+
+    // chi2_upper_quantile(usize::MAX, 0.05) must exceed usize::MAX and satisfy Q(df/2, q/2) ≈ 0.05.
+    let df = usize::MAX;
+    let crit = chi2_upper_quantile(df, 0.05);
+    let df_f = df as f64;
+    let normal_approx = df_f + 1.644_853_626_951_472_2 * (2.0 * df_f).sqrt();
+    assert!(
+        crit.is_finite() && crit > df_f,
+        "chi2_upper_quantile(usize::MAX, 0.05) = {crit:e} <= {df_f:e}"
+    );
+    assert!(
+        ((crit - df_f) - (normal_approx - df_f)).abs() / (normal_approx - df_f) < 1e-4,
+        "crit={crit:.12e}, normal_approx={normal_approx:.12e}"
+    );
+    let q_at_crit = gamma_q(df_f / 2.0, crit / 2.0);
+    assert!(
+        (q_at_crit - 0.05).abs() < 1e-5,
+        "gamma_q at crit = {q_at_crit:.12e}"
+    );
+
+    // R2-CORE-4: ks_pvalue must return 1.0 (not NaN from (+inf) * 0.0) for subnormal/tiny d.
+    for (d, n) in [
+        (0.0, 1),
+        (f64::from_bits(1), 1),
+        (1e-320, 1),
+        (1e-309, 1),
+        (1e-315, 100),
+        (1e-30, 1000),
+    ] {
+        assert_eq!(ks_pvalue(d, n), 1.0, "ks_pvalue({d:e}, {n})");
+    }
 }

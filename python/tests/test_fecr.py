@@ -134,6 +134,8 @@ FLOAT_KEYS = [
     "D_all_se",
     "f",
     "f_se",
+    "D_Cr_over_D_Fe",
+    "D_Cr_over_D_Fe_se",
     "mean_jumps",
     "window_drift_ratio",
 ]
@@ -348,8 +350,15 @@ def test_pure_cr_gives_nan_fe_diffusivity_and_paired_tracer_ratio_is_exposed():
     assert math.isnan(pure_cr.D_Fe) and math.isnan(pure_cr.D_Fe_se)
     assert math.isfinite(pure_cr.D_Cr) and math.isfinite(pure_cr.D_Cr_se)
     assert math.isnan(pure_cr.D_Cr_over_D_Fe) and math.isnan(pure_cr.D_Cr_over_D_Fe_se)
+    pure_cr_dict = pure_cr.to_dict()
+    assert math.isnan(pure_cr_dict["D_Cr_over_D_Fe"]) and math.isnan(
+        pure_cr_dict["D_Cr_over_D_Fe_se"]
+    )
     pure_cr_kw = okrates.fecr_diffusion(**{**SMALL, "cells": (2, 2, 2), "cr_count": 15, "anneal_sweeps": 0})
     assert math.isnan(pure_cr_kw["D_Fe"]) and math.isnan(pure_cr_kw["D_Fe_se"])
+    assert math.isnan(pure_cr_kw["D_Cr_over_D_Fe"]) and math.isnan(
+        pure_cr_kw["D_Cr_over_D_Fe_se"]
+    )
 
     pure_fe = okrates.run_fecr_diffusion(
         lattice=okrates.LatticeConfig(cells=(3, 3, 3), lattice_parameter_m=2.8665e-10),
@@ -361,6 +370,10 @@ def test_pure_cr_gives_nan_fe_diffusivity_and_paired_tracer_ratio_is_exposed():
         seed=17,
     )
     assert math.isnan(pure_fe.D_Cr_over_D_Fe) and math.isnan(pure_fe.D_Cr_over_D_Fe_se)
+    pure_fe_dict = pure_fe.to_dict()
+    assert math.isnan(pure_fe_dict["D_Cr_over_D_Fe"]) and math.isnan(
+        pure_fe_dict["D_Cr_over_D_Fe_se"]
+    )
 
     alloy = okrates.run_fecr_diffusion(
         lattice=okrates.LatticeConfig(cells=(3, 3, 3), lattice_parameter_m=2.8665e-10),
@@ -373,6 +386,28 @@ def test_pure_cr_gives_nan_fe_diffusivity_and_paired_tracer_ratio_is_exposed():
     )
     assert alloy.D_Cr_over_D_Fe == pytest.approx(alloy.D_Cr / alloy.D_Fe, rel=1e-12)
     assert math.isfinite(alloy.D_Cr_over_D_Fe_se) and alloy.D_Cr_over_D_Fe_se >= 0.0
+    alloy_dict = alloy.to_dict()
+    assert alloy_dict["D_Cr_over_D_Fe"] == alloy.D_Cr_over_D_Fe
+    assert alloy_dict["D_Cr_over_D_Fe_se"] == alloy.D_Cr_over_D_Fe_se
+
+    alloy_kw = okrates.fecr_diffusion(
+        cells=(3, 3, 3),
+        cr_count=8,
+        temperature_k=800.0,
+        attempt_frequency=1e13,
+        t_end=1e-7,
+        k_count=6,
+        lattice_parameter_m=2.8665e-10,
+        seed=17,
+        runs=6,
+        fit_method="windowed_ols",
+        t_equil=0.2 * 1e-7,
+        max_steps=1_000_000,
+    )
+    assert alloy_kw["D_Cr_over_D_Fe"] == alloy.D_Cr_over_D_Fe
+    assert alloy_kw["D_Cr_over_D_Fe_se"] == alloy.D_Cr_over_D_Fe_se
+    with pytest.raises(RuntimeError, match="max_steps=1"):
+        okrates.fecr_diffusion(**{**SMALL, "t_end": 1.0, "max_steps": 1})
 
 
 @pytest.mark.parametrize(
@@ -739,6 +774,23 @@ def test_pre_lattice_validation_order_and_u64_max_overflow_guards():
     )
     with pytest.raises(ValueError, match="at least 2 replicas"):
         _okrates.run_fecr_transport(**{**huge_base, "runs": 1})
+    with pytest.raises(ValueError, match="replica"):
+        _okrates.run_fecr_transport(**{**huge_base, "runs": 2**62})
+    with pytest.raises(ValueError, match="max_steps"):
+        _okrates.run_fecr_transport(**{**huge_base, "max_steps": 0})
+    with pytest.raises(ValueError, match="max_steps"):
+        okrates.run_fecr_diffusion(
+            lattice=lattice,
+            energetics=energetics,
+            cr_count=5,
+            temperature_k=800.0,
+            sampling=okrates.SamplingConfig(t_end=1e-8, sample_count=4, max_steps=0),
+            runs=2,
+            seed=1,
+            anneal=okrates.AnnealConfig(sweeps=200),
+        )
+    with pytest.raises(ValueError, match="max_steps"):
+        okrates.fecr_diffusion(**{**SMALL, "max_steps": 0})
     with pytest.raises(ValueError, match="lattice_parameter"):
         _okrates.run_fecr_transport(**{**huge_base, "lattice_parameter_m": -1.0})
     for extreme_a in (1e200, 1e-200):
@@ -765,6 +817,109 @@ def test_pre_lattice_validation_order_and_u64_max_overflow_guards():
             seed=1,
             steps=2**62,
         )
+
+
+def test_large_valid_cells_reject_invalid_run_bounds_before_lattice_allocation():
+    import time
+
+    big_cells = (256, 256, 256)
+    big_sites = 2 * 256**3
+    big_lattice = okrates.LatticeConfig(cells=big_cells, lattice_parameter_m=2.8665e-10)
+    pair_cfg = okrates.PairEnergeticsConfig(attempt_frequency_hz=1e13)
+    mart_cfg = okrates.Martinez2012Config()
+    sampling = okrates.SamplingConfig(t_end=1e-8, sample_count=4)
+    vasp_payload = json.dumps(
+        {
+            "name": "vasp-pre-lattice-guard",
+            "tolerance_ev": 1e-3,
+            "tasks": [
+                {
+                    "task_id": "fe_star",
+                    "migrating_specie": "Fe",
+                    "env_key": "*",
+                    "image_energies_ev": [-10.0, -9.35, -10.0],
+                    "v0_hz": 1.0e13,
+                }
+            ],
+        }
+    )
+    table_cfg = okrates.import_pymatgen_vasp_barriers(vasp_payload)
+
+    t0 = time.perf_counter()
+    for ener in (pair_cfg, mart_cfg):
+        for bad_cr in (big_sites, 2**62):
+            with pytest.raises(ValueError, match="cr_count"):
+                okrates.run_anneal(
+                    cells=big_cells,
+                    energetics=ener,
+                    cr_count=bad_cr,
+                    temperature_k=800.0,
+                    sweeps=1,
+                    seed=1,
+                )
+            with pytest.raises(ValueError, match="cr_count"):
+                okrates.run_fecr_diffusion(
+                    lattice=big_lattice,
+                    energetics=ener,
+                    cr_count=bad_cr,
+                    temperature_k=800.0,
+                    sampling=sampling,
+                    runs=2,
+                    seed=1,
+                )
+        with pytest.raises(ValueError, match="cannot allocate anneal trace"):
+            okrates.run_anneal(
+                cells=big_cells,
+                energetics=ener,
+                cr_count=5,
+                temperature_k=800.0,
+                sweeps=2**62,
+                seed=1,
+            )
+        with pytest.raises(ValueError, match="cannot allocate anneal trace"):
+            okrates.run_fecr_diffusion(
+                lattice=big_lattice,
+                energetics=ener,
+                cr_count=5,
+                temperature_k=800.0,
+                sampling=sampling,
+                runs=2,
+                seed=1,
+                anneal=okrates.AnnealConfig(sweeps=2**62),
+            )
+
+    for bad_sweeps in (0, 2):
+        with pytest.raises(ValueError, match="equilibration unsupported"):
+            okrates.run_anneal(
+                cells=big_cells,
+                energetics=table_cfg,
+                cr_count=5,
+                temperature_k=800.0,
+                sweeps=bad_sweeps,
+                seed=1,
+            )
+    with pytest.raises(ValueError, match="equilibration unsupported"):
+        okrates.run_fecr_diffusion(
+            lattice=big_lattice,
+            energetics=table_cfg,
+            cr_count=5,
+            temperature_k=800.0,
+            sampling=sampling,
+            runs=2,
+            seed=1,
+            anneal=okrates.AnnealConfig(sweeps=2),
+        )
+    with pytest.raises(ValueError, match="at least 3 cells"):
+        okrates.run_anneal(
+            cells=(2, 256, 256),
+            energetics=mart_cfg,
+            cr_count=5,
+            temperature_k=800.0,
+            sweeps=1,
+            seed=1,
+        )
+    elapsed = time.perf_counter() - t0
+    assert elapsed < 1.0, f"pre-lattice validation unexpectedly slow ({elapsed:.3f} s)"
 
 
 def test_imported_dft_temp_range_k_enforced_in_diffusion():

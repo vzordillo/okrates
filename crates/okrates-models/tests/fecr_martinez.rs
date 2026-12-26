@@ -2,6 +2,10 @@
 //! oracle agreement at 0 K and 800 K, local-delta consistency, detailed balance,
 //! absolute rates, barrier floor policies, and validation.
 
+// Pinned seeds and expected values were recorded with deprecated seed-only helpers
+// (`random_state`, `random_sites`, `run_replicas`); keeping them keeps those results reproducible.
+#![allow(deprecated)]
+
 use std::collections::HashSet;
 use std::fs;
 
@@ -771,5 +775,202 @@ fn high_temperature_avoids_ln1p_cancellation_and_rejects_overflow() {
             Martinez2012::new(bad_t).err(),
             Some(FeCrError::Temperature(bad_t))
         );
+    }
+}
+
+fn fnv1a(hash: u64, word: u64) -> u64 {
+    (hash ^ word).wrapping_mul(0x0000_0100_0000_01b3)
+}
+
+/// Bit-level pin of `barrier`, `raw_barrier`, `exchange_delta` and `swap_delta` at 0 K (no
+/// transcendental functions, so the digest is target-independent) across floor policies,
+/// compositions, adjacent and distant swaps. Guards refactors of the local-delta kernel.
+#[test]
+fn barrier_and_local_delta_bits_are_pinned() {
+    let lattice = BccLattice::new([6, 6, 6]).unwrap();
+    let helper = model([6, 6, 6], 800.0);
+    let n = lattice.site_count();
+    let energetics = [
+        Martinez2012::new(0.0).unwrap(),
+        Martinez2012::new(0.0).unwrap().with_saddle_shift(-0.15),
+        Martinez2012::with_policy(0.0, NU, NU, BarrierFloorPolicy::Unfloored)
+            .unwrap()
+            .with_saddle_shift(-0.15),
+    ];
+    let mut digest = 0xcbf2_9ce4_8422_2325_u64;
+    let mut floored = 0;
+    for (k, e) in energetics.iter().enumerate() {
+        for (n_cr, seed) in [(43_usize, 1_u64), (216, 2), (390, 3)] {
+            let state = helper.random_state(n_cr, 31_000 + seed).unwrap();
+            let (occ, v) = (state.occupancy(), state.vacancy());
+            for &a in lattice.neighbors(v) {
+                if e.is_raw_barrier_floored(&lattice, occ, v, a) {
+                    floored += 1;
+                }
+                for x in [
+                    e.barrier(&lattice, occ, v, a),
+                    e.raw_barrier(&lattice, occ, v, a),
+                    e.exchange_delta(&lattice, occ, v, a),
+                ] {
+                    digest = fnv1a(digest, x.to_bits());
+                }
+                for &b in lattice.neighbors(a) {
+                    if b != v {
+                        digest = fnv1a(digest, e.swap_delta(&lattice, occ, a, b).to_bits());
+                    }
+                }
+            }
+            let mut rng = Xorshift(0x5eed_0000 + 97 * seed + k as u64);
+            for _ in 0..60 {
+                let (i, j) = (rng.below(n), rng.below(n));
+                if i != v && j != v {
+                    digest = fnv1a(digest, e.swap_delta(&lattice, occ, i, j).to_bits());
+                }
+            }
+        }
+    }
+    println!("barrier_and_local_delta_bits digest {digest} floored {floored}");
+    assert!(floored > 0, "no floored jump exercised");
+    assert_eq!(digest, MARTINEZ_LOCAL_DELTA_DIGEST);
+}
+
+const MARTINEZ_LOCAL_DELTA_DIGEST: u64 = 13373319225880427472;
+
+#[test]
+fn small_lattices_and_invalid_exchange_endpoints_return_nan_or_false() {
+    let energetics = Martinez2012::new(800.0).unwrap().with_saddle_shift(-0.30);
+    energetics.reset_barrier_floor_evaluations();
+
+    for cells in [[2, 2, 2], [2, 3, 3], [3, 2, 3], [3, 3, 2]] {
+        let small = BccLattice::new(cells).unwrap();
+        let mut occ = vec![Species::Fe; small.site_count()];
+        occ[0] = Species::Vacancy;
+        occ[1] = Species::Cr;
+        occ[2] = Species::Cr;
+        let atom = small.neighbor(0, 0);
+
+        assert!(energetics.total_energy(&small, &occ).is_nan(), "{cells:?}");
+        assert!(
+            energetics.exchange_delta(&small, &occ, 0, atom).is_nan(),
+            "{cells:?}"
+        );
+        assert!(
+            energetics.swap_delta(&small, &occ, 1, 2).is_nan(),
+            "{cells:?} like-species swap on <3 lattice"
+        );
+        assert!(
+            energetics.swap_delta(&small, &occ, 1, 3).is_nan(),
+            "{cells:?} unlike-species swap on <3 lattice"
+        );
+        assert!(
+            energetics.raw_barrier(&small, &occ, 0, atom).is_nan(),
+            "{cells:?}"
+        );
+        assert!(
+            energetics.barrier(&small, &occ, 0, atom).is_nan(),
+            "{cells:?}"
+        );
+        assert!(
+            !energetics.is_raw_barrier_floored(&small, &occ, 0, atom),
+            "{cells:?}"
+        );
+        let mut derivs = [0.0; 6];
+        assert!(
+            !energetics.ln_rate_derivatives(&small, &occ, 0, atom, &mut derivs),
+            "{cells:?}"
+        );
+        assert!(derivs.iter().all(|d| d.is_nan()), "{cells:?}: {derivs:?}");
+    }
+    assert_eq!(energetics.barrier_floor_evaluations(), 0);
+
+    let lat = BccLattice::new([3, 3, 3]).unwrap();
+    let mut occ = vec![Species::Fe; lat.site_count()];
+    occ[0] = Species::Vacancy;
+    let nb_cr = lat.neighbor(0, 0);
+    let nb_fe = lat.neighbor(0, 1);
+    occ[nb_cr] = Species::Cr;
+
+    assert!(energetics.exchange_delta(&lat, &occ, 0, 0).is_nan());
+    assert!(energetics.exchange_delta(&lat, &occ, nb_cr, nb_cr).is_nan());
+    assert!(energetics.exchange_delta(&lat, &occ, nb_fe, nb_cr).is_nan());
+
+    let mut two_vac = occ.clone();
+    two_vac[nb_fe] = Species::Vacancy;
+    assert!(energetics.exchange_delta(&lat, &two_vac, 0, nb_fe).is_nan());
+}
+
+#[test]
+fn region_differences_fast_paths_preserve_exact_bits_across_same_sublattice_swaps() {
+    let lat = BccLattice::new([4, 4, 4]).unwrap();
+    let helper = model([4, 4, 4], 800.0);
+    let ener = Martinez2012::new(800.0).unwrap();
+    let n = lat.site_count();
+
+    for (cr_count, seed) in [(13_usize, 101_u64), (64, 202)] {
+        let state = helper.random_state(cr_count, seed).unwrap();
+        let occ = state.occupancy();
+        let v = state.vacancy();
+        let e0 = ener.total_energy(&lat, occ);
+        assert_eq!(
+            ener.swap_delta(&lat, occ, 0, 0).to_bits(),
+            0.0_f64.to_bits()
+        );
+
+        // Same-sublattice Fe <-> Vacancy swaps/exchanges (2NN of v, where c0 and c1 share four 1NN
+        // neighbors `(fl & 0x05) == 0x05` and `all_dw_zero == true`) must obey exact antisymmetry
+        // `swap_delta(v, b) == swap_delta(b, v) == exchange_delta(v, b)` bit-for-bit (`0 ULP`)!
+        for &b2 in lat.second_neighbors(v) {
+            if occ[b2] != Species::Vacancy {
+                let d_vb = ener.swap_delta(&lat, occ, v, b2);
+                let d_bv = ener.swap_delta(&lat, occ, b2, v);
+                let ex_vb = ener.exchange_delta(&lat, occ, v, b2);
+                assert_eq!(
+                    d_vb.to_bits(),
+                    d_bv.to_bits(),
+                    "2NN swap order dependence ({v}, {b2})"
+                );
+                assert_eq!(
+                    d_vb.to_bits(),
+                    ex_vb.to_bits(),
+                    "2NN swap vs exchange ({v}, {b2})"
+                );
+            }
+        }
+
+        // Exhaustively check 1NN, 2NN (same-sublattice shared 1NN/2NN neighbors), and distant swaps from site a.
+        let a = (v + 1) % n;
+        let mut targets: Vec<usize> = Vec::new();
+        targets.extend_from_slice(lat.neighbors(a));
+        targets.extend_from_slice(lat.second_neighbors(a));
+        for &nb in lat.second_neighbors(a) {
+            targets.extend_from_slice(lat.second_neighbors(nb));
+        }
+        targets.push((a + n / 2) % n);
+        targets.sort_unstable();
+        targets.dedup();
+
+        for b in targets {
+            if b == v {
+                continue;
+            }
+            let delta = ener.swap_delta(&lat, occ, a, b);
+            let delta_rev = ener.swap_delta(&lat, occ, b, a);
+            assert_eq!(
+                delta.to_bits(),
+                delta_rev.to_bits(),
+                "swap_delta(a, b) vs swap_delta(b, a) for ({a}, {b})"
+            );
+            if a == b || occ[a] == occ[b] {
+                assert_eq!(delta.to_bits(), 0.0_f64.to_bits());
+            }
+            let mut swapped = occ.to_vec();
+            swapped.swap(a, b);
+            let e1 = ener.total_energy(&lat, &swapped);
+            assert!(
+                ((e1 - e0) - delta).abs() <= 1e-11,
+                "cr={cr_count} swap ({a}, {b}): total diff {} vs swap_delta {delta}",
+                e1 - e0
+            );
+        }
     }
 }

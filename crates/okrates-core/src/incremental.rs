@@ -122,12 +122,62 @@ impl SumTree {
     }
 
     fn set_unchecked(&mut self, slot: usize, rate: f64) {
-        self.nodes[self.cap + slot] = rate;
-        let mut k = (self.cap + slot) / 2;
+        let nodes = self.nodes.as_mut_slice();
+        let cap = nodes.len() >> 1;
+        nodes[cap + slot] = rate;
+        let mut k = (cap + slot) >> 1;
         while k >= 1 {
-            self.nodes[k] = self.nodes[2 * k] + self.nodes[2 * k + 1];
-            k /= 2;
+            let child = k << 1;
+            nodes[k] = nodes[child] + nodes[child + 1];
+            k >>= 1;
         }
+    }
+
+    /// Applies pre-validated `(slot, prev, next)` rate updates atomically.
+    ///
+    /// Writes all changed leaves before propagating ancestors so simultaneous decreases and
+    /// increases cannot spuriously overflow intermediate totals, checking root finiteness once
+    /// at the end with cold rollback on overflow.
+    pub(crate) fn apply_staged(&mut self, staged: &[(usize, f64, f64)]) -> Result<(), SlotError> {
+        if staged.is_empty() {
+            return Ok(());
+        }
+        let nodes = self.nodes.as_mut_slice();
+        let cap = nodes.len() >> 1;
+        for &(slot, _, rate) in staged {
+            nodes[cap + slot] = rate;
+        }
+        for &(slot, _, _) in staged {
+            let mut k = (cap + slot) >> 1;
+            while k >= 1 {
+                let child = k << 1;
+                nodes[k] = nodes[child] + nodes[child + 1];
+                k >>= 1;
+            }
+        }
+        if !nodes[1].is_finite() {
+            return self.rollback_staged(staged);
+        }
+        Ok(())
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn rollback_staged(&mut self, staged: &[(usize, f64, f64)]) -> Result<(), SlotError> {
+        let nodes = self.nodes.as_mut_slice();
+        let cap = nodes.len() >> 1;
+        for &(slot, prev, _) in staged.iter().rev() {
+            nodes[cap + slot] = prev;
+        }
+        for &(slot, _, _) in staged.iter().rev() {
+            let mut k = (cap + slot) >> 1;
+            while k >= 1 {
+                let child = k << 1;
+                nodes[k] = nodes[child] + nodes[child + 1];
+                k >>= 1;
+            }
+        }
+        Err(SlotError::TotalNotFinite)
     }
 
     pub fn try_set(&mut self, slot: usize, rate: f64) -> Result<(), SlotError> {
@@ -141,6 +191,9 @@ impl SumTree {
             .map_err(|source| SlotError::InvalidRate { slot, source })?
             .get();
         let prev = self.nodes[self.cap + slot];
+        if prev == rate {
+            return Ok(());
+        }
         self.set_unchecked(slot, rate);
         if !self.total().is_finite() {
             self.set_unchecked(slot, prev);

@@ -90,6 +90,15 @@ struct ReplicaOutcome {
 
 fn main() {
     let args = parse();
+    if Vec::<Result<ReplicaOutcome, String>>::new()
+        .try_reserve_exact(args.runs)
+        .is_err()
+    {
+        fail(format!(
+            "cannot allocate ensemble results for {} replicas",
+            args.runs
+        ));
+    }
     let channels = vec![
         ReactionChannel::new(vec![(0, 1), (1, 1)], vec![(2, 1)], args.k_bind).with_reverse(1),
         ReactionChannel::new(vec![(2, 1)], vec![(0, 1), (1, 1)], args.k_unbind).with_reverse(0),

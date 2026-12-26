@@ -74,6 +74,7 @@ pub enum RisTransportError {
         sample_count: usize,
     },
     SampleAllocation(usize),
+    ReplicaAllocation(u64),
     NonFiniteEstimate,
     InsufficientReplicas(usize),
 }
@@ -137,6 +138,9 @@ impl fmt::Display for RisTransportError {
             ),
             Self::SampleAllocation(count) => {
                 write!(f, "cannot allocate sample buffers for {count} points")
+            }
+            Self::ReplicaAllocation(runs) => {
+                write!(f, "cannot allocate ensemble results for {runs} replicas")
             }
             Self::NonFiniteEstimate => {
                 write!(f, "regression produced non-finite diffusivity estimate")
@@ -823,6 +827,12 @@ pub fn run_ris_transport(
         .map_err(|_| RisTransportError::SampleAllocation(config.sample_count))?;
     drop(times_probe);
     drop(values_probe);
+
+    let replica_count =
+        usize::try_from(runs).map_err(|_| RisTransportError::ReplicaAllocation(runs))?;
+    Vec::<Result<RisReplicaRun, RisTransportError>>::new()
+        .try_reserve_exact(replica_count)
+        .map_err(|_| RisTransportError::ReplicaAllocation(runs))?;
 
     let grid = SampleGrid::windowed(config.t_equil, config.t_end, config.sample_count)?;
 

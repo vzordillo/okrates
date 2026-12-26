@@ -231,6 +231,9 @@ impl<M: RateDerivatives> SensitivityRun<M> {
             });
         }
         loop {
+            if self.engine.clock().cmp_f64(horizon) == Ordering::Equal {
+                return Ok(self.accumulated.clone());
+            }
             let step = self.engine.step_observing(|model, _, next_clock| {
                 if next_clock.cmp_f64(horizon) == Ordering::Greater {
                     model.stop.set(true);
@@ -385,15 +388,17 @@ pub fn covariance_jackknife(f: &[f64], w: &[f64]) -> (f64, f64) {
     let sum_w: f64 = cw.iter().sum();
     let sum_fw: f64 = cf.iter().zip(&cw).map(|(a, b)| a * b).sum();
     let estimate = (sum_fw - sum_f * sum_w / n) / (n - 1.0);
-    let leave_out: Vec<f64> = cf
+    if !sum_fw.is_finite() {
+        return (estimate, f64::NAN);
+    }
+    // Drop the `i`-invariant leading constant `sum_fw / (m - 1)` before centering to avoid `O(N)` cancellation.
+    let m = n - 1.0;
+    let deltas: Vec<f64> = cf
         .iter()
         .zip(&cw)
-        .map(|(a, b)| {
-            let m = n - 1.0;
-            ((sum_fw - a * b) - (sum_f - a) * (sum_w - b) / m) / (m - 1.0)
-        })
+        .map(|(a, b)| -(a * b + (sum_f - a) * (sum_w - b) / m) / (m - 1.0))
         .collect();
-    let mean_leave_out = leave_out.iter().sum::<f64>() / n;
-    let spread: f64 = leave_out.iter().map(|g| (g - mean_leave_out).powi(2)).sum();
+    let mean_delta = deltas.iter().sum::<f64>() / n;
+    let spread: f64 = deltas.iter().map(|g| (g - mean_delta).powi(2)).sum();
     (estimate, ((n - 1.0) / n * spread).sqrt())
 }

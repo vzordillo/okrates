@@ -21,10 +21,12 @@ binary64 operations,
 
 ```{math}
 :label: eq-twosum
-s = \mathrm{fl}(a + b),\quad
+\begin{aligned}
+s &= \mathrm{fl}(a + b),\quad
 a' = \mathrm{fl}(s - b),\quad
-b' = \mathrm{fl}(s - a'),\quad
-e = \mathrm{fl}\bigl(\mathrm{fl}(a - a') + \mathrm{fl}(b - b')\bigr),
+b' = \mathrm{fl}(s - a'), \\
+e &= \mathrm{fl}\bigl(\mathrm{fl}(a - a') + \mathrm{fl}(b - b')\bigr),
+\end{aligned}
 ```
 
 and $s + e = a + b$ exactly, provided no overflow occurs. `Clock::advance`
@@ -32,8 +34,10 @@ applies {eq}`eq-twosum` twice:
 
 ```{math}
 :label: eq-clock-advance
-(s, e) = \mathrm{TwoSum}(t, \Delta t),\qquad
-(t_{\text{new}}, c_{\text{new}}) = \mathrm{TwoSum}\bigl(s, \mathrm{fl}(c + e)\bigr).
+\begin{aligned}
+(s, e) &= \mathrm{TwoSum}(t, \Delta t), \\
+(t_{\text{new}}, c_{\text{new}}) &= \mathrm{TwoSum}\bigl(s, \mathrm{fl}(c + e)\bigr).
+\end{aligned}
 ```
 
 The first call captures the rounding error of the main addition; the
@@ -54,7 +58,7 @@ grid time an event falls.
 | `Stagnation { time, dt }` | neither $t$ nor $c$ changes: $\Delta t$ is below the resolution of the pair (about 106 significant bits) |
 | `InvalidState { time, comp }` | `from_parts` was given a pair that is negative, not finite or not normalised (used when a checkpoint is read) |
 
-The engine draws $\Delta t = -\ln v / R$ with $v \in (0, 1)$, so
+The engine draws $\Delta t = -\ln u / R$ with $u \in (0, 1)$, so
 $\Delta t$ is positive; it can still be infinite when $R$ is extremely
 small, or too small to register when $R$ is extremely large. These cases
 are reported as errors instead of being silently ignored.
@@ -123,12 +127,14 @@ returned vector does not depend on the number of threads; the tests
 `run_ensemble_is_identical_for_one_and_four_threads` and
 `results_are_identical_for_one_and_four_threads` check this.
 
-`run_replicas(base, count, f)` is the older interface: it calls
+`run_replicas(base, count, f)` is deprecated and kept only so results
+recorded with it stay reproducible. It calls
 `f(id, base + id)` and returns `Replica { id, seed, value }`, checking that
 `base + count − 1` does not overflow (`EnsembleError::SeedOverflow`).
 Its seeds are consecutive integers, so ensembles with nearby base seeds
 reuse each other's seeds (base 10, replica 1 and base 11, replica 0 both
-get seed 11). Prefer `run_ensemble` when ensembles are combined.
+get seed 11), and two such ensembles are partly the same experiment.
+Use `run_ensemble` for new work.
 
 ### Streams inside one model
 

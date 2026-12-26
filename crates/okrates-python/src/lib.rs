@@ -1,22 +1,22 @@
 //! Native PyO3 extension (`_okrates`) wrapped by the typed `okrates` Python package.
 
-use okrates_core::uncertainty::first_order;
+use okrates_core::uncertainty::try_first_order;
 use okrates_core::{
     Checkpointable, KmcRng, SampleGrid, SamplingError, Simulation, Step, StreamRole,
 };
-use okrates_models::bcc::BccLattice;
-use okrates_models::fecr::{Energetics, FeCrModel, PairEnergetics, Species};
+use okrates_models::bcc::{BccLattice, LatticeError};
+use okrates_models::fecr::{Energetics, FeCrError, FeCrModel, PairEnergetics, Species};
 use okrates_models::fecr_anneal::KawasakiAnnealer;
 use okrates_models::fecr_diffusion::{
-    FitMethod, TransportConfig, TransportError, build_fecr_manifest, jackknife_ratio_mean_se,
-    run_transport, summarize,
+    FitMethod, ReplicaRun, TransportConfig, TransportError, build_fecr_manifest, run_transport,
+    summarize,
 };
 use okrates_models::fecr_martinez::{BarrierFloorPolicy, Martinez2012, params};
 use okrates_models::fecr_martinez_fd::{
     DEFAULT_DELTA, FdConfig, Horizon, OBSERVABLE_NAMES, THETA_NAMES, fd_sensitivity,
 };
 use okrates_models::tabulated::TabulatedEnergetics;
-use okrates_models::vacancy::VacancyDiffusion;
+use okrates_models::vacancy::{BOLTZMANN_EV_PER_K, VacancyDiffusion};
 use okrates_schema::{BarrierSet, import_aiida_qe_json, import_pymatgen_vasp_json};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
@@ -110,8 +110,68 @@ struct EnergeticsArgs<'a> {
     barrier_set_json: Option<&'a str>,
 }
 
+fn check_temperature(temperature_k: f64) -> Result<(), String> {
+    if !temperature_k.is_finite()
+        || temperature_k <= 0.0
+        || BOLTZMANN_EV_PER_K * temperature_k <= 0.0
+    {
+        return Err(FeCrError::Temperature(temperature_k).to_string());
+    }
+    Ok(())
+}
+
+fn checked_site_count(cells: [usize; 3], min_cells: usize) -> Result<usize, String> {
+    if cells.iter().any(|&dimension| dimension < 2) {
+        return Err(LatticeError::TooSmall { cells }.to_string());
+    }
+    let max_axis = (i64::MAX as usize) / 2;
+    let site_count = 2_usize
+        .checked_mul(cells[0])
+        .and_then(|n| n.checked_mul(cells[1]))
+        .and_then(|n| n.checked_mul(cells[2]))
+        .filter(|&n| u32::try_from(n).is_ok() && cells.iter().all(|&d| d <= max_axis))
+        .ok_or_else(|| LatticeError::TooLarge { cells }.to_string())?;
+    if cells.iter().any(|&c| c < min_cells) {
+        return Err(FeCrError::LatticeTooSmall { min_cells }.to_string());
+    }
+    Ok(site_count)
+}
+
+fn check_pre_lattice_run_bounds(
+    site_count: usize,
+    cr_count: usize,
+    sweeps: u64,
+    require_equilibration: bool,
+    supports_equilibration: bool,
+) -> Result<(), String> {
+    if cr_count >= site_count {
+        return Err(format!(
+            "cr_count {cr_count} plus one vacancy exceeds the {site_count} lattice sites"
+        ));
+    }
+    if require_equilibration && !supports_equilibration {
+        return Err(FeCrError::UnsupportedEquilibration(
+            "tabulated barrier sets define local jump rates only, not global swap energies",
+        )
+        .to_string());
+    }
+    if sweeps > 0 {
+        let ok = usize::try_from(sweeps)
+            .ok()
+            .and_then(|n| n.checked_add(1))
+            .is_some_and(|cap| Vec::<f64>::new().try_reserve(cap).is_ok());
+        if !ok {
+            return Err(FeCrError::SweepAllocation(sweeps).to_string());
+        }
+    }
+    Ok(())
+}
+
 fn build_pair_model(
+    py: Python<'_>,
     cells: [usize; 3],
+    cr_count: usize,
+    sweeps: u64,
     temperature_k: f64,
     args: &EnergeticsArgs<'_>,
 ) -> PyResult<FeCrModel<PairEnergetics>> {
@@ -138,12 +198,25 @@ fn build_pair_model(
             ));
         }
     };
-    let lattice = BccLattice::new(cells).map_err(|e| value_error(e.to_string()))?;
-    FeCrModel::new(lattice, energetics, nu, temperature_k).map_err(|e| value_error(e.to_string()))
+    if !nu.is_finite() || nu <= 0.0 {
+        return Err(value_error(FeCrError::AttemptFrequency(nu).to_string()));
+    }
+    check_temperature(temperature_k).map_err(value_error)?;
+    let site_count = checked_site_count(cells, 2).map_err(value_error)?;
+    check_pre_lattice_run_bounds(site_count, cr_count, sweeps, sweeps > 0, true)
+        .map_err(value_error)?;
+    py.detach(move || -> Result<FeCrModel<PairEnergetics>, String> {
+        let lattice = BccLattice::new(cells).map_err(|e| e.to_string())?;
+        FeCrModel::new(lattice, energetics, nu, temperature_k).map_err(|e| e.to_string())
+    })
+    .map_err(value_error)
 }
 
 fn build_martinez_model(
+    py: Python<'_>,
     cells: [usize; 3],
+    cr_count: usize,
+    sweeps: u64,
     temperature_k: f64,
     args: &EnergeticsArgs<'_>,
 ) -> PyResult<(FeCrModel<Martinez2012>, Martinez2012)> {
@@ -169,16 +242,26 @@ fn build_martinez_model(
     if args.saddle_shift_ev != 0.0 {
         energetics = energetics.with_saddle_shift(args.saddle_shift_ev);
     }
+    check_temperature(temperature_k).map_err(value_error)?;
+    let site_count = checked_site_count(cells, 3).map_err(value_error)?;
+    check_pre_lattice_run_bounds(site_count, cr_count, sweeps, sweeps > 0, true)
+        .map_err(value_error)?;
     let probe = energetics.clone();
-    let lattice = BccLattice::new(cells).map_err(|e| value_error(e.to_string()))?;
-    let model = FeCrModel::new(lattice, energetics, nu_fe, temperature_k)
-        .map_err(|e| value_error(e.to_string()))?;
+    let model = py
+        .detach(move || -> Result<FeCrModel<Martinez2012>, String> {
+            let lattice = BccLattice::new(cells).map_err(|e| e.to_string())?;
+            FeCrModel::new(lattice, energetics, nu_fe, temperature_k).map_err(|e| e.to_string())
+        })
+        .map_err(value_error)?;
     Ok((model, probe))
 }
 
 fn build_tabulated_model(
     py: Python<'_>,
     cells: [usize; 3],
+    cr_count: usize,
+    sweeps: u64,
+    require_equilibration: bool,
     temperature_k: f64,
     args: &EnergeticsArgs<'_>,
 ) -> PyResult<(FeCrModel<TabulatedEnergetics>, String)> {
@@ -202,10 +285,25 @@ fn build_tabulated_model(
         .ok_or_else(|| value_error("barrier_set_json is required for tabulated energetics"))?;
     py.detach(
         || -> Result<(FeCrModel<TabulatedEnergetics>, String), String> {
+            let site_count = checked_site_count(cells, 2)?;
+            check_pre_lattice_run_bounds(
+                site_count,
+                cr_count,
+                sweeps,
+                require_equilibration,
+                false,
+            )?;
             let set: BarrierSet = serde_json::from_str(raw).map_err(|e| e.to_string())?;
             set.validate_at_temperature(temperature_k)
                 .map_err(|e| e.to_string())?;
+            check_temperature(temperature_k)?;
             let energetics = TabulatedEnergetics::new(set).map_err(|e| e.to_string())?;
+            if cells.iter().any(|&c| c < 3) {
+                let probe_lattice = BccLattice::new([2, 2, 2]).map_err(|e| e.to_string())?;
+                energetics
+                    .validate(&probe_lattice, temperature_k)
+                    .map_err(|e| e.to_string())?;
+            }
             let sha = energetics.barrier_set_sha256().to_string();
             let lattice = BccLattice::new(cells).map_err(|e| e.to_string())?;
             let model = FeCrModel::new(lattice, energetics, 1e13, temperature_k)
@@ -221,6 +319,21 @@ fn validate_transport_config(config: &TransportConfig, runs: u64) -> PyResult<()
         return Err(transport_error_to_py(TransportError::InsufficientReplicas(
             runs,
         )));
+    }
+    let runs_len = usize::try_from(runs)
+        .map_err(|_| value_error(format!("runs {runs} exceeds addressable replica count")))?;
+    if Vec::<ReplicaRun>::new()
+        .try_reserve_exact(runs_len)
+        .is_err()
+    {
+        return Err(value_error(format!(
+            "cannot allocate replica buffer for {runs} runs"
+        )));
+    }
+    if config.max_steps == Some(0) {
+        return Err(value_error(
+            "max_steps must be at least 1 when specified, got 0",
+        ));
     }
     if !config.lattice_parameter.is_finite() || config.lattice_parameter <= 0.0 {
         return Err(transport_error_to_py(
@@ -291,7 +404,7 @@ where
     }
 
     let n_atoms = n_sites - 1;
-    let (manifest_json, s, tracer_ratio, mean_final_sro, floor_count) = py
+    let (manifest_json, s, mean_final_sro, floor_count) = py
         .detach(move || {
             let manifest = build_fecr_manifest(
                 &model,
@@ -311,13 +424,6 @@ where
             let replicas = run_transport(&model, cr_count, seed, runs, &config, anneal_sweeps)
                 .map_err(TransportDetachErr::Transport)?;
             let s = summarize(&replicas, cr_count, n_atoms);
-            let tracer_ratio = if cr_count == 0 || cr_count >= n_atoms {
-                (f64::NAN, f64::NAN)
-            } else {
-                let d_cr: Vec<f64> = replicas.iter().map(|r| r.estimate.tracer[1]).collect();
-                let d_fe: Vec<f64> = replicas.iter().map(|r| r.estimate.tracer[0]).collect();
-                jackknife_ratio_mean_se(&d_cr, &d_fe, 1.0)
-            };
             let mean_final_sro = if replicas.iter().all(|r| r.final_sro_alpha1.is_some()) {
                 Some(
                     replicas
@@ -329,31 +435,20 @@ where
             } else {
                 None
             };
-            Ok((
-                manifest_json,
-                s,
-                tracer_ratio,
-                mean_final_sro,
-                floor_activations(),
-            ))
+            Ok((manifest_json, s, mean_final_sro, floor_activations()))
         })
         .map_err(|err| match err {
             TransportDetachErr::Runtime(msg) => runtime_error(msg),
             TransportDetachErr::Transport(e) => transport_error_to_py(e),
         })?;
 
-    let d_fe = if cr_count >= n_atoms {
-        (f64::NAN, f64::NAN)
-    } else {
-        s.tracer[0]
-    };
     let scalars = [
         s.vacancy,
-        d_fe,
+        s.tracer[0],
         s.tracer[1],
         s.tracer_all,
         s.f,
-        tracer_ratio,
+        s.tracer_ratio,
     ]
     .iter()
     .flat_map(|&(mean, se)| [mean, se])
@@ -456,28 +551,42 @@ fn vacancy_trajectory(
             "cannot allocate trajectory buffers for {steps} steps"
         )));
     }
-    let lattice = BccLattice::new(cells).map_err(|err| value_error(err.to_string()))?;
+    checked_site_count(cells, 2).map_err(value_error)?;
+
+    enum TrajectoryDetachErr {
+        Value(String),
+        Runtime(String),
+    }
 
     let (times, sq) = py
-        .detach(move || -> Result<(Vec<f64>, Vec<f64>), String> {
-            let model = VacancyDiffusion::new(lattice, jump_rate);
-            let state = model.initial_state(0).map_err(|err| err.to_string())?;
-            let mut sim = Simulation::new(model, state, seed);
-            times.push(sim.time());
-            sq.push(sim.state().squared_displacement(lattice_parameter_m));
-            for _ in 0..steps {
-                match sim.step() {
-                    Ok(Step::Fired { .. }) => {
-                        times.push(sim.time());
-                        sq.push(sim.state().squared_displacement(lattice_parameter_m));
+        .detach(
+            move || -> Result<(Vec<f64>, Vec<f64>), TrajectoryDetachErr> {
+                let lattice = BccLattice::new(cells)
+                    .map_err(|err| TrajectoryDetachErr::Value(err.to_string()))?;
+                let model = VacancyDiffusion::new(lattice, jump_rate);
+                let state = model
+                    .initial_state(0)
+                    .map_err(|err| TrajectoryDetachErr::Runtime(err.to_string()))?;
+                let mut sim = Simulation::new(model, state, seed);
+                times.push(sim.time());
+                sq.push(sim.state().squared_displacement(lattice_parameter_m));
+                for _ in 0..steps {
+                    match sim.step() {
+                        Ok(Step::Fired { .. }) => {
+                            times.push(sim.time());
+                            sq.push(sim.state().squared_displacement(lattice_parameter_m));
+                        }
+                        Ok(Step::Absorbed) => break,
+                        Err(err) => return Err(TrajectoryDetachErr::Runtime(err.to_string())),
                     }
-                    Ok(Step::Absorbed) => break,
-                    Err(err) => return Err(err.to_string()),
                 }
-            }
-            Ok((times, sq))
-        })
-        .map_err(runtime_error)?;
+                Ok((times, sq))
+            },
+        )
+        .map_err(|err| match err {
+            TrajectoryDetachErr::Value(msg) => value_error(msg),
+            TrajectoryDetachErr::Runtime(msg) => runtime_error(msg),
+        })?;
     Ok((
         f64s_to_pybytes(py, &times)?.unbind(),
         f64s_to_pybytes(py, &sq)?.unbind(),
@@ -558,7 +667,7 @@ fn run_fecr_transport(
     };
     match energetics {
         "illustrative" | "pair" => {
-            let model = build_pair_model(cells, temperature_k, &args)?;
+            let model = build_pair_model(py, cells, cr_count, anneal_sweeps, temperature_k, &args)?;
             execute_transport(
                 py,
                 model,
@@ -574,7 +683,8 @@ fn run_fecr_transport(
             )
         }
         "martinez2012" => {
-            let (model, probe) = build_martinez_model(cells, temperature_k, &args)?;
+            let (model, probe) =
+                build_martinez_model(py, cells, cr_count, anneal_sweeps, temperature_k, &args)?;
             execute_transport(
                 py,
                 model,
@@ -590,7 +700,15 @@ fn run_fecr_transport(
             )
         }
         "tabulated" => {
-            let (model, sha) = build_tabulated_model(py, cells, temperature_k, &args)?;
+            let (model, sha) = build_tabulated_model(
+                py,
+                cells,
+                cr_count,
+                anneal_sweeps,
+                anneal_sweeps > 0,
+                temperature_k,
+                &args,
+            )?;
             execute_transport(
                 py,
                 model,
@@ -656,15 +774,17 @@ fn run_kawasaki_anneal(
     };
     match energetics {
         "illustrative" | "pair" => {
-            let model = build_pair_model(cells, temperature_k, &args)?;
+            let model = build_pair_model(py, cells, cr_count, sweeps, temperature_k, &args)?;
             execute_anneal(py, model, cr_count, sweeps, seed)
         }
         "martinez2012" => {
-            let (model, _) = build_martinez_model(cells, temperature_k, &args)?;
+            let (model, _) =
+                build_martinez_model(py, cells, cr_count, sweeps, temperature_k, &args)?;
             execute_anneal(py, model, cr_count, sweeps, seed)
         }
         "tabulated" => {
-            let (model, _) = build_tabulated_model(py, cells, temperature_k, &args)?;
+            let (model, _) =
+                build_tabulated_model(py, cells, cr_count, sweeps, true, temperature_k, &args)?;
             execute_anneal(py, model, cr_count, sweeps, seed)
         }
         other => Err(value_error(format!(
@@ -677,21 +797,27 @@ fn parse_theta_selection(theta: &str) -> PyResult<Vec<usize>> {
     if theta == "all" {
         return Ok((0..THETA_NAMES.len()).collect());
     }
-    let indices = theta
-        .split(',')
-        .map(|part| {
-            part.trim()
-                .parse::<usize>()
-                .ok()
-                .filter(|&i| i < THETA_NAMES.len())
-                .ok_or_else(|| {
-                    value_error(format!(
-                        "theta must be \"all\" or comma-separated indices 0 to {}, got {theta:?}",
-                        THETA_NAMES.len() - 1
-                    ))
-                })
-        })
-        .collect::<PyResult<Vec<usize>>>()?;
+    let mut seen = [false; THETA_NAMES.len()];
+    let mut indices = Vec::with_capacity(THETA_NAMES.len());
+    for part in theta.split(',') {
+        let i = part
+            .trim()
+            .parse::<usize>()
+            .ok()
+            .filter(|&i| i < THETA_NAMES.len())
+            .ok_or_else(|| {
+                value_error(format!(
+                    "theta must be \"all\" or comma-separated indices 0 to {}, got {theta:?}",
+                    THETA_NAMES.len() - 1
+                ))
+            })?;
+        if std::mem::replace(&mut seen[i], true) {
+            return Err(value_error(format!(
+                "theta must not contain duplicate indices, got {theta:?}"
+            )));
+        }
+        indices.push(i);
+    }
     Ok(indices)
 }
 
@@ -743,6 +869,19 @@ fn fecr_martinez_sensitivity<'py>(
             "temperature_k, jumps and delta_scale must be finite and positive, and replicas at least 2",
         ));
     }
+    let replicas_len = usize::try_from(replicas).map_err(|_| {
+        value_error(format!(
+            "replicas {replicas} exceeds addressable replica count"
+        ))
+    })?;
+    if Vec::<ReplicaRun>::new()
+        .try_reserve_exact(replicas_len)
+        .is_err()
+    {
+        return Err(value_error(format!(
+            "cannot allocate replica buffer for {replicas} replicas"
+        )));
+    }
     let mut config = FdConfig::r0008(temperature_k, cr_count, replicas, jumps, seed_base);
     config.horizon = horizon;
     let results = py
@@ -772,9 +911,9 @@ fn fecr_martinez_sensitivity<'py>(
     Ok(out)
 }
 
-/// `(J^T Sigma J, tr(Sigma Cov(J-hat)))` of `okrates_core::uncertainty::first_order`. The shape
-/// and symmetry checks mirror the Rust function's assertions and raise `ValueError` instead of
-/// panicking.
+/// `(J^T Sigma J, tr(Sigma Cov(J-hat)))` of `okrates_core::uncertainty::first_order`. Delegates
+/// validation and computation to `okrates_core::uncertainty::try_first_order`, raising
+/// `ValueError` instead of panicking across FFI.
 #[pyfunction]
 fn first_order_variance(
     py: Python<'_>,
@@ -782,23 +921,11 @@ fn first_order_variance(
     sigma: Vec<Vec<f64>>,
     j_cov: Vec<Vec<f64>>,
 ) -> PyResult<(f64, f64)> {
-    let p = j.len();
-    let is_square = |m: &[Vec<f64>]| m.len() == p && m.iter().all(|row| row.len() == p);
-    if !is_square(&sigma) {
-        return Err(value_error("sigma must be p x p with p = len(j)"));
+    if j.is_empty() {
+        return Err(value_error("j must be non-empty (p >= 1)"));
     }
-    if !is_square(&j_cov) {
-        return Err(value_error("j_cov must be p x p with p = len(j)"));
-    }
-    let scale = sigma.iter().flatten().fold(0.0_f64, |m, v| m.max(v.abs()));
-    for a in 0..p {
-        for b in 0..a {
-            if (sigma[a][b] - sigma[b][a]).abs() > 1e-12 * scale {
-                return Err(value_error("sigma must be symmetric"));
-            }
-        }
-    }
-    Ok(py.detach(|| first_order(&j, &sigma, &j_cov)))
+    py.detach(|| try_first_order(&j, &sigma, &j_cov))
+        .map_err(value_error)
 }
 
 #[pyfunction]
@@ -814,7 +941,7 @@ fn validate_barrier_set_json(
             Some(t) => set.validate_at_temperature(t).map_err(|e| e.to_string())?,
             None => set.validate().map_err(|e| e.to_string())?,
         }
-        set.content_sha256().map_err(|e| e.to_string())
+        Ok(set.canonical_sha256())
     })
     .map_err(value_error)
 }

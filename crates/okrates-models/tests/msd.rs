@@ -1,5 +1,9 @@
 //! Validates the vacancy MSD against D_v = r a^2.
 
+// Pinned seeds and expected values were recorded with deprecated seed-only helpers
+// (`random_state`, `random_sites`, `run_replicas`); keeping them keeps those results reproducible.
+#![allow(deprecated)]
+
 use okrates_core::ensemble::run_replicas;
 use okrates_core::{Simulation, Step};
 use okrates_models::bcc::{BccLattice, DISPLACEMENTS};

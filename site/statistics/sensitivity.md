@@ -20,10 +20,11 @@ gives the **score**
 
 ```{math}
 :label: eq-score
-W_T^{(j)} = \sum_{t_n \le T} \frac{\partial \ln k_{e_n}(x_{n-1})}{\partial\theta_j}
-\;-\; \int_0^T \frac{\partial R\bigl(X(s)\bigr)}{\partial\theta_j}\,ds,
-\qquad
-\frac{\partial R(x)}{\partial\theta_j} = \sum_e k_e(x)\,\frac{\partial\ln k_e(x)}{\partial\theta_j},
+\begin{aligned}
+W_T^{(j)} &= \sum_{t_n \le T} \frac{\partial \ln k_{e_n}(x_{n-1})}{\partial\theta_j}
+\;-\; \int_0^T \frac{\partial R\bigl(X(s)\bigr)}{\partial\theta_j}\,ds, \\
+\frac{\partial R(x)}{\partial\theta_j} &= \sum_e k_e(x)\,\frac{\partial\ln k_e(x)}{\partial\theta_j},
+\end{aligned}
 ```
 
 and for any observable $F$ of the trajectory up to $T$,

@@ -42,7 +42,7 @@ fn main() {
     let seed_base: u64 = args.get(5).map_or(8_000_000, |s| parse(s));
     let indices: Vec<usize> = match args.get(6).map(String::as_str) {
         None | Some("all") => (0..THETA_NAMES.len()).collect(),
-        Some(list) => list.split(',').map(parse).collect(),
+        Some(list) => list.split(',').map(|s| parse(s.trim())).collect(),
     };
     let horizon = match args.get(7).map(String::as_str) {
         None | Some("seconds") => Horizon::BaseSeconds,
@@ -57,12 +57,28 @@ fn main() {
         || !delta_scale.is_finite()
         || delta_scale <= 0.0
         || indices.is_empty()
-        || indices.iter().any(|&i| i >= THETA_NAMES.len())
     {
         usage();
     }
+    let mut seen = [false; THETA_NAMES.len()];
+    for &i in &indices {
+        if i >= THETA_NAMES.len() || std::mem::replace(&mut seen[i], true) {
+            usage();
+        }
+    }
     let mut config = FdConfig::r0008(temperature_k, cr_count, replicas, jumps, seed_base);
     config.horizon = horizon;
+    let mut results = Vec::with_capacity(indices.len());
+    for i in indices {
+        let delta = DEFAULT_DELTA[i] * delta_scale;
+        match fd_sensitivity(&config, i, delta) {
+            Ok(result) => results.push((i, delta, result)),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        }
+    }
     println!(
         "# T = {temperature_k}, cr_count = {cr_count}, replicas = {replicas}, jumps = {jumps:e}, delta_scale = {delta_scale}, seed_base = {seed_base}, horizon = {}",
         if horizon == Horizon::BaseSeconds {
@@ -72,15 +88,7 @@ fn main() {
         }
     );
     println!("# theta delta observable dlnR_dtheta se floored_plus floored_minus");
-    for i in indices {
-        let delta = DEFAULT_DELTA[i] * delta_scale;
-        let result = match fd_sensitivity(&config, i, delta) {
-            Ok(result) => result,
-            Err(error) => {
-                eprintln!("error: {error}");
-                std::process::exit(1);
-            }
-        };
+    for (i, delta, result) in results {
         for (name, fd) in OBSERVABLE_NAMES.iter().zip(result.estimates) {
             println!(
                 "{} {delta} {name} {:.9e} {:.9e} {} {}",

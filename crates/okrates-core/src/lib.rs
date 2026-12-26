@@ -52,6 +52,7 @@ pub mod uncertainty;
 pub use catalog::{CatalogBackend, DirectCatalog, Engine, SumTreeCatalog};
 pub use checkpoint::{CheckpointError, Checkpointable, SCHEMA_VERSION};
 pub use clock::{Clock, ClockError};
+#[allow(deprecated)]
 pub use ensemble::{EnsembleError, Replica, ReplicaContext, run_ensemble, run_replicas};
 pub use incremental::{
     IncrementalModel, IncrementalSimulation, SumTree, verify_incremental_step_parity,

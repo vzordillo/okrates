@@ -12,13 +12,22 @@ use std::error::Error;
 use okrates_core::Checkpointable;
 use okrates_schema::{BarrierRecord, BarrierSet};
 
-use crate::bcc::BccLattice;
+use crate::bcc::{BccLattice, SADDLE_SITE_INDICES};
 use crate::fecr::{
     Energetics, FeCrError, FeCrModel, Species, decode_fecr_state, encode_fecr_common_params,
     encode_fecr_state,
 };
 
 const MIN_CELLS_SADDLE: usize = 3;
+
+/// Entries of the pre-resolved lookup table: 2 species × 7 `cr_saddle` × 8 `cr_atom` × 8 `cr_vac`.
+const TABLE_LEN: usize = 2 * 7 * 8 * 8;
+
+/// Index of `(sp, cs, ca, cv)` in the lookup table (`sp` is Fe or Cr, `cs <= 6`, `ca, cv <= 7`).
+fn table_index(sp: Species, cs: u8, ca: u8, cv: u8) -> usize {
+    let s = usize::from(sp == Species::Cr);
+    ((s * 7 + usize::from(cs)) * 8 + usize::from(ca)) * 8 + usize::from(cv)
+}
 
 #[derive(Clone, Copy, Debug)]
 struct ResolvedJump {
@@ -107,6 +116,60 @@ fn parse_env_key(env_key: &str) -> Result<EnvKey, String> {
     }
 }
 
+fn record_forward(rec: &BarrierRecord) -> ResolvedJump {
+    ResolvedJump {
+        barrier_ev: rec.forward_barrier_ev,
+        delta_ev: rec.delta_energy_ev,
+        attempt_hz: rec.attempt_frequency_hz,
+    }
+}
+
+fn record_reverse(rec: &BarrierRecord) -> ResolvedJump {
+    ResolvedJump {
+        barrier_ev: rec.reverse_barrier_ev,
+        delta_ev: -rec.delta_energy_ev,
+        attempt_hz: rec
+            .reverse_attempt_frequency_hz
+            .unwrap_or(rec.attempt_frequency_hz),
+    }
+}
+
+/// Resolves `(sp, cs, ca, cv)` by the precedence in the module docs through the canonical-key
+/// `index` into `records`.
+fn resolve_env_by_key(
+    index: &HashMap<(Species, EnvKey), usize>,
+    records: &[BarrierRecord],
+    uses_saddle_shell: bool,
+    (sp, cs, ca, cv): (Species, u8, u8, u8),
+) -> Option<ResolvedJump> {
+    let get = |key: EnvKey| index.get(&(sp, key)).map(|&idx| &records[idx]);
+    if uses_saddle_shell {
+        if let Some(rec) = get(EnvKey::Full { cs, ca, cv }) {
+            return Some(record_forward(rec));
+        }
+        if ca != cv
+            && let Some(rec) = get(EnvKey::Full { cs, ca: cv, cv: ca })
+        {
+            return Some(record_reverse(rec));
+        }
+    }
+
+    if let Some(rec) = get(EnvKey::Pair { ca, cv }) {
+        return Some(record_forward(rec));
+    }
+    if ca != cv
+        && let Some(rec) = get(EnvKey::Pair { ca: cv, cv: ca })
+    {
+        return Some(record_reverse(rec));
+    }
+
+    if uses_saddle_shell && let Some(rec) = get(EnvKey::Saddle { cs }) {
+        return Some(record_forward(rec));
+    }
+
+    get(EnvKey::Wildcard).map(record_forward)
+}
+
 /// Rate-table Fe–Cr energetics backed by a validated [`BarrierSet`].
 ///
 /// Defines local transition barriers, attempt frequencies, and [`Self::transition_delta_ev`] rather
@@ -118,7 +181,9 @@ fn parse_env_key(env_key: &str) -> Result<EnvKey, String> {
 pub struct TabulatedEnergetics {
     barrier_set: BarrierSet,
     sha256: String,
-    index: HashMap<(Species, EnvKey), usize>,
+    legacy_json_sha256: Option<String>,
+    /// Every `(sp, cs, ca, cv)` resolved at construction by [`resolve_env_by_key`].
+    table: Box<[Option<ResolvedJump>; TABLE_LEN]>,
     uses_saddle_shell: bool,
 }
 
@@ -127,9 +192,10 @@ impl TabulatedEnergetics {
         barrier_set
             .validate()
             .map_err(|err| FeCrError::BarrierTable(err.to_string()))?;
-        let sha256 = barrier_set
-            .content_sha256()
-            .map_err(|err| FeCrError::BarrierTable(err.to_string()))?;
+        let sha256 = barrier_set.canonical_sha256();
+        // Checkpoints written before the canonical digest carry this one instead.
+        #[allow(deprecated)]
+        let legacy_json_sha256 = barrier_set.content_sha256().ok();
 
         let mut index = HashMap::with_capacity(barrier_set.records.len());
         let mut parsed_keys = Vec::with_capacity(barrier_set.records.len());
@@ -226,10 +292,27 @@ impl TabulatedEnergetics {
             }
         }
 
+        let mut table = Box::new([None; TABLE_LEN]);
+        for sp in [Species::Fe, Species::Cr] {
+            for cs in 0..=6 {
+                for ca in 0..=7 {
+                    for cv in 0..=7 {
+                        table[table_index(sp, cs, ca, cv)] = resolve_env_by_key(
+                            &index,
+                            &barrier_set.records,
+                            uses_saddle_shell,
+                            (sp, cs, ca, cv),
+                        );
+                    }
+                }
+            }
+        }
+
         Ok(Self {
             barrier_set,
             sha256,
-            index,
+            legacy_json_sha256,
+            table,
             uses_saddle_shell,
         })
     }
@@ -238,11 +321,13 @@ impl TabulatedEnergetics {
         &self.barrier_set
     }
 
+    /// [`BarrierSet::canonical_sha256`] of the table, recorded in manifests and checkpoints.
     pub fn barrier_set_sha256(&self) -> &str {
         &self.sha256
     }
 
-    /// Local reaction-energy difference `E_after - E_before` in eV from the matched barrier record (`NaN` if unresolved).
+    /// Local reaction-energy difference `E_after - E_before` in eV from the matched barrier record
+    /// (`NaN` if unresolved or if `atom_site` is not a nearest neighbour of `vacancy_site`).
     pub fn transition_delta_ev(
         &self,
         lattice: &BccLattice,
@@ -254,55 +339,8 @@ impl TabulatedEnergetics {
             .map_or(f64::NAN, |j| j.delta_ev)
     }
 
-    fn record_forward(&self, rec: &BarrierRecord) -> ResolvedJump {
-        ResolvedJump {
-            barrier_ev: rec.forward_barrier_ev,
-            delta_ev: rec.delta_energy_ev,
-            attempt_hz: rec.attempt_frequency_hz,
-        }
-    }
-
-    fn record_reverse(&self, rec: &BarrierRecord) -> ResolvedJump {
-        ResolvedJump {
-            barrier_ev: rec.reverse_barrier_ev,
-            delta_ev: -rec.delta_energy_ev,
-            attempt_hz: rec
-                .reverse_attempt_frequency_hz
-                .unwrap_or(rec.attempt_frequency_hz),
-        }
-    }
-
     fn resolve_env(&self, sp: Species, cs: u8, ca: u8, cv: u8) -> Option<ResolvedJump> {
-        if self.uses_saddle_shell {
-            if let Some(&idx) = self.index.get(&(sp, EnvKey::Full { cs, ca, cv })) {
-                return Some(self.record_forward(&self.barrier_set.records[idx]));
-            }
-            if ca != cv
-                && let Some(&idx) = self.index.get(&(sp, EnvKey::Full { cs, ca: cv, cv: ca }))
-            {
-                return Some(self.record_reverse(&self.barrier_set.records[idx]));
-            }
-        }
-
-        if let Some(&idx) = self.index.get(&(sp, EnvKey::Pair { ca, cv })) {
-            return Some(self.record_forward(&self.barrier_set.records[idx]));
-        }
-        if ca != cv
-            && let Some(&idx) = self.index.get(&(sp, EnvKey::Pair { ca: cv, cv: ca }))
-        {
-            return Some(self.record_reverse(&self.barrier_set.records[idx]));
-        }
-
-        if self.uses_saddle_shell
-            && let Some(&idx) = self.index.get(&(sp, EnvKey::Saddle { cs }))
-        {
-            return Some(self.record_forward(&self.barrier_set.records[idx]));
-        }
-
-        if let Some(&idx) = self.index.get(&(sp, EnvKey::Wildcard)) {
-            return Some(self.record_forward(&self.barrier_set.records[idx]));
-        }
-        None
+        self.table[table_index(sp, cs, ca, cv)]
     }
 
     fn resolve(
@@ -312,7 +350,8 @@ impl TabulatedEnergetics {
         vacancy_site: usize,
         atom_site: usize,
     ) -> Option<ResolvedJump> {
-        if occupancy.len() != lattice.site_count()
+        if (self.uses_saddle_shell && lattice.cells().iter().any(|&c| c < MIN_CELLS_SADDLE))
+            || occupancy.len() != lattice.site_count()
             || vacancy_site >= occupancy.len()
             || atom_site >= occupancy.len()
             || occupancy[vacancy_site] != Species::Vacancy
@@ -323,6 +362,10 @@ impl TabulatedEnergetics {
         if sp == Species::Vacancy {
             return None;
         }
+        let dir = lattice
+            .neighbors(atom_site)
+            .iter()
+            .position(|&k| k == vacancy_site)?;
 
         let ca = lattice
             .neighbors(atom_site)
@@ -335,23 +378,17 @@ impl TabulatedEnergetics {
             .filter(|&&k| k != atom_site && occupancy[k] == Species::Cr)
             .count() as u8;
         let cs = if self.uses_saddle_shell {
-            let mut count = 0_u8;
-            for &k in lattice
-                .neighbors(atom_site)
+            let (nb_idx, sn_idx) = SADDLE_SITE_INDICES[dir];
+            let (nb, sn) = (
+                lattice.neighbors(atom_site),
+                lattice.second_neighbors(atom_site),
+            );
+            nb_idx
                 .iter()
-                .filter(|k| lattice.second_neighbors(vacancy_site).contains(k))
-                .chain(
-                    lattice
-                        .second_neighbors(atom_site)
-                        .iter()
-                        .filter(|k| lattice.neighbors(vacancy_site).contains(k)),
-                )
-            {
-                if k != atom_site && k != vacancy_site && occupancy[k] == Species::Cr {
-                    count += 1;
-                }
-            }
-            count
+                .map(|&i| nb[usize::from(i)])
+                .chain(sn_idx.iter().map(|&i| sn[usize::from(i)]))
+                .filter(|&k| occupancy[k] == Species::Cr)
+                .count() as u8
         } else {
             0
         };
@@ -360,9 +397,11 @@ impl TabulatedEnergetics {
     }
 
     /// Checks whether resolved energy steps satisfy the linear 1NN pair-bond relation
-    /// `delta_E(sp, cs, ca, cv) = c_sp * (cv - ca)` across all BCC `(cs, ca, cv)` shells within
-    /// `tolerance_ev` (sufficient for a path-independent configuration potential on periodic BCC
-    /// lattices, though nonlinear vacancy-coordination potentials can also be path-independent).
+    /// `delta_E(sp, cs, ca, cv) = c_sp * (cv - ca)` across all geometrically reachable BCC
+    /// `(cs, ca, cv)` shells within `tolerance_ev` (sufficient for a path-independent configuration
+    /// potential on periodic BCC lattices, though nonlinear vacancy-coordination potentials can
+    /// also be path-independent). Of the 7 `cr_atom` (`cr_vac`) sites, 3 are saddle sites, so a
+    /// shell is reachable iff `ca.saturating_sub(4) + cv.saturating_sub(4) <= cs <= ca.min(3) + cv.min(3)`.
     pub fn is_globally_conservative(&self, tolerance_ev: f64) -> bool {
         if !tolerance_ev.is_finite() || tolerance_ev < 0.0 {
             return false;
@@ -375,9 +414,11 @@ impl TabulatedEnergetics {
                 return false;
             };
             let c_sp = f01.barrier_ev - r01.barrier_ev;
-            for cs in 0..=6 {
-                for ca in 0..=7 {
-                    for cv in 0..=7 {
+            for ca in 0..=7_u8 {
+                for cv in 0..=7_u8 {
+                    for cs in
+                        (ca.saturating_sub(4) + cv.saturating_sub(4))..=(ca.min(3) + cv.min(3))
+                    {
                         let Some((fwd, rev)) = self
                             .resolve_env(sp, cs, ca, cv)
                             .zip(self.resolve_env(sp, cs, cv, ca))
@@ -537,11 +578,197 @@ impl Checkpointable for FeCrModel<TabulatedEnergetics> {
         out.extend_from_slice(self.energetics().barrier_set_sha256().as_bytes());
     }
 
+    /// Accepts checkpoints that recorded the earlier `serde_json` digest of the same table.
+    fn legacy_params(&self) -> Vec<Vec<u8>> {
+        let Some(legacy) = &self.energetics().legacy_json_sha256 else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        encode_fecr_common_params(self, &mut out);
+        out.extend_from_slice(legacy.as_bytes());
+        vec![out]
+    }
+
     fn encode_state(&self, state: &Self::State, out: &mut Vec<u8>) {
         encode_fecr_state(state, out);
     }
 
     fn decode_state(&self, bytes: &[u8]) -> Result<Self::State, Box<dyn Error + Send + Sync>> {
         decode_fecr_state(self, bytes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{EnvKey, TABLE_LEN, TabulatedEnergetics, parse_env_key, table_index};
+    use crate::fecr::Species;
+    use okrates_schema::{BarrierRecord, BarrierSet};
+
+    fn record(id: usize, sp: Species, env_key: String, ef: f64, de: f64, hz: f64) -> BarrierRecord {
+        BarrierRecord {
+            id: format!("r{id}"),
+            migrating_species: sp.name().to_string(),
+            env_key,
+            forward_barrier_ev: ef,
+            reverse_barrier_ev: ef - de,
+            delta_energy_ev: de,
+            attempt_frequency_hz: hz,
+            reverse_attempt_frequency_hz: None,
+            barrier_std_ev: None,
+            temp_range_k: None,
+            provenance: None,
+        }
+    }
+
+    /// Partial tables over all 896 `(sp, cs, ca, cv)` cells: with every key kind, and without
+    /// saddle keys. Only one of each complementary key pair is present.
+    fn tables() -> Vec<BarrierSet> {
+        let mut with_saddle = Vec::new();
+        let mut pair_only = Vec::new();
+        for (s, sp) in [Species::Fe, Species::Cr].into_iter().enumerate() {
+            let s = s as u8;
+            for cs in 0..=6_u8 {
+                for ca in 0..=7_u8 {
+                    for cv in ca..=7_u8 {
+                        if (cs + 2 * ca + cv + s).is_multiple_of(3) {
+                            let de = if ca == cv {
+                                0.0
+                            } else {
+                                0.01 * f64::from(cv - ca) + 0.001 * f64::from(cs)
+                            };
+                            let key = format!("cr_saddle={cs},cr_atom={ca},cr_vac={cv}");
+                            let id = with_saddle.len();
+                            with_saddle.push(record(
+                                id,
+                                sp,
+                                key,
+                                0.7 + 0.01 * f64::from(cs),
+                                de,
+                                1.0e13 + f64::from(cs),
+                            ));
+                        }
+                    }
+                }
+            }
+            for ca in 0..=7_u8 {
+                for cv in ca..=7_u8 {
+                    if (ca + cv + s).is_multiple_of(2) {
+                        let de = 0.007 * f64::from(cv - ca);
+                        let ef = 0.65 + 0.004 * f64::from(ca);
+                        let key = format!("cr_atom={ca},cr_vac={cv}");
+                        with_saddle.push(record(
+                            with_saddle.len(),
+                            sp,
+                            key.clone(),
+                            ef,
+                            de,
+                            1.1e13,
+                        ));
+                        pair_only.push(record(pair_only.len(), sp, key, ef, de, 1.1e13));
+                    }
+                }
+            }
+            for cs in (usize::from(s)..=6).step_by(2) {
+                let key = format!("cr_saddle={cs}");
+                with_saddle.push(record(
+                    with_saddle.len(),
+                    sp,
+                    key,
+                    0.62 + 0.01 * cs as f64,
+                    0.0,
+                    0.9e13,
+                ));
+            }
+            if sp == Species::Fe {
+                with_saddle.push(record(
+                    with_saddle.len(),
+                    sp,
+                    "*".to_string(),
+                    0.66,
+                    0.0,
+                    1.0e13,
+                ));
+                pair_only.push(record(
+                    pair_only.len(),
+                    sp,
+                    "*".to_string(),
+                    0.66,
+                    0.0,
+                    1.0e13,
+                ));
+            }
+        }
+        vec![
+            BarrierSet::new("with_saddle", 1e-12, with_saddle).unwrap(),
+            BarrierSet::new("pair_only", 1e-12, pair_only).unwrap(),
+        ]
+    }
+
+    /// The documented precedence by linear scan over the records (no canonical-key index):
+    /// `(barrier_ev, delta_ev, attempt_hz)`.
+    fn reference(set: &BarrierSet, sp: Species, cs: u8, ca: u8, cv: u8) -> Option<[f64; 3]> {
+        let find = |key: EnvKey| {
+            set.records
+                .iter()
+                .find(|r| r.migrating_species == sp.name() && parse_env_key(&r.env_key) == Ok(key))
+        };
+        let fwd = |r: &BarrierRecord| {
+            [
+                r.forward_barrier_ev,
+                r.delta_energy_ev,
+                r.attempt_frequency_hz,
+            ]
+        };
+        let rev = |r: &BarrierRecord| {
+            [
+                r.reverse_barrier_ev,
+                -r.delta_energy_ev,
+                r.attempt_frequency_hz,
+            ]
+        };
+        find(EnvKey::Full { cs, ca, cv })
+            .map(fwd)
+            .or_else(|| {
+                (ca != cv)
+                    .then(|| find(EnvKey::Full { cs, ca: cv, cv: ca }).map(rev))
+                    .flatten()
+            })
+            .or_else(|| find(EnvKey::Pair { ca, cv }).map(fwd))
+            .or_else(|| {
+                (ca != cv)
+                    .then(|| find(EnvKey::Pair { ca: cv, cv: ca }).map(rev))
+                    .flatten()
+            })
+            .or_else(|| find(EnvKey::Saddle { cs }).map(fwd))
+            .or_else(|| find(EnvKey::Wildcard).map(fwd))
+    }
+
+    #[test]
+    fn lookup_table_matches_linear_precedence_on_all_896_entries() {
+        for set in tables() {
+            let tab = TabulatedEnergetics::new(set.clone()).unwrap();
+            let (mut checked, mut resolved) = (0, 0);
+            for sp in [Species::Fe, Species::Cr] {
+                for cs in 0..=6 {
+                    for ca in 0..=7 {
+                        for cv in 0..=7 {
+                            let got = tab.table[table_index(sp, cs, ca, cv)].map(|j| {
+                                [j.barrier_ev, j.delta_ev, j.attempt_hz].map(f64::to_bits)
+                            });
+                            let want = reference(&set, sp, cs, ca, cv).map(|r| r.map(f64::to_bits));
+                            assert_eq!(got, want, "{} {sp:?} cs={cs} ca={ca} cv={cv}", set.name);
+                            checked += 1;
+                            resolved += usize::from(got.is_some());
+                        }
+                    }
+                }
+            }
+            assert_eq!(checked, TABLE_LEN);
+            assert!(
+                resolved > 0 && resolved < TABLE_LEN,
+                "{}: {resolved}",
+                set.name
+            );
+        }
     }
 }

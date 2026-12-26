@@ -20,21 +20,29 @@ COLORS = {
     "#000": "var(--ok-ink)",
     "#000000": "var(--ok-ink)",
 }
+TEXT_TAGS = {f"{{{SVG}}}text", f"{{{SVG}}}tspan"}
+TEXT_COLORS = {
+    **COLORS,
+    "#d95926": "var(--ok-d2-text)",
+    "#1f8c6d": "var(--ok-d3-text)",
+}
 
 
-def themed(key, value):
+def themed(key, value, is_text=False):
     if key == "font-family":
         return "var(--ok-sans)"
     if key in ("fill", "stroke"):
         color = value.strip().lower()
-        if color in COLORS:
-            return COLORS[color]
+        palette = TEXT_COLORS if (is_text and key == "fill") else COLORS
+        if color in palette:
+            return palette[color]
         if color not in ("none", "white", "#fff", "#ffffff", "currentcolor") and not color.startswith("url(#"):
             raise ValueError(f"ESCALATE: unexpected {key} color {value}")
     return value
 
 
 def restyle(element, prefix):
+    is_text = element.tag in TEXT_TAGS
     for key, value in element.items():
         if key == "id":
             value = prefix + value
@@ -46,14 +54,14 @@ def restyle(element, prefix):
     for key in ("fill", "stroke", "font-family"):
         if key in element.attrib:
             value = element.get(key)
-            replacement = themed(key, value)
+            replacement = themed(key, value, is_text=is_text)
             if replacement != value or key == "font-family":
                 style[key] = replacement
                 del element.attrib[key]
     for declaration in element.get("style", "").split(";"):
         if declaration.strip():
             key, value = declaration.split(":", 1)
-            style[key.strip()] = themed(key.strip(), value.strip())
+            style[key.strip()] = themed(key.strip(), value.strip(), is_text=is_text)
     if style:
         element.set("style", "; ".join(f"{k}: {v}" for k, v in style.items()))
 

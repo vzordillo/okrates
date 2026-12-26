@@ -16,8 +16,17 @@ pub(crate) const MAGIC: &[u8; 8] = b"OKRCKPT\0";
 pub trait Checkpointable: Model {
     const MODEL_ID: &'static str;
 
-    /// Encodes model parameters; `resume` requires byte-for-byte equality.
+    /// Encodes model parameters; `resume` requires byte-for-byte equality with this encoding or
+    /// with one from [`Self::legacy_params`].
     fn encode_params(&self, out: &mut Vec<u8>);
+
+    /// Earlier encodings of the same parameters that `resume` still accepts (default: none).
+    ///
+    /// A model whose parameter encoding changes lists the old form here so checkpoints written
+    /// before the change keep resuming. The next checkpoint uses [`Self::encode_params`].
+    fn legacy_params(&self) -> Vec<Vec<u8>> {
+        Vec::new()
+    }
 
     fn encode_state(&self, state: &Self::State, out: &mut Vec<u8>);
 
@@ -186,7 +195,12 @@ pub(crate) fn decode<M: Checkpointable>(
     }
     let mut expected = Vec::new();
     model.encode_params(&mut expected);
-    if params != expected {
+    if params != expected.as_slice()
+        && !model
+            .legacy_params()
+            .iter()
+            .any(|legacy| params == legacy.as_slice())
+    {
         return Err(CheckpointError::ParamsMismatch);
     }
     let rng = KmcRng::from_state(seed, stream, word_pos);

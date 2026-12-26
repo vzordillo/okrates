@@ -6,6 +6,10 @@ use okrates_core::reference::GraphRandomWalk;
 use okrates_core::{AbsorptionPolicy, SampleGrid, Simulation, Step, sample_trajectory};
 
 fn main() -> Result<(), Box<dyn Error>> {
+    if std::env::args_os().len() > 1 {
+        eprintln!("usage: sampling_grid");
+        std::process::exit(2);
+    }
     let model = GraphRandomWalk::new(vec![vec![(1, 1.0)], vec![(2, 1.0)], vec![(0, 1.0)]])?;
     let seed = 42;
     let mut sim = Simulation::new(model.clone(), 0, seed);

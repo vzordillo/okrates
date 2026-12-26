@@ -86,18 +86,22 @@ impl Clock {
     }
 
     /// Orders `time + comp` against `target` without collapsing `comp`.
+    ///
+    /// Canonical TwoSum enforces `fl(time + comp) == time`, which strictly bounds
+    /// `prev_float(time) < time + comp < next_float(time)` across all finite `f64` values
+    /// (including binade boundaries, subnormals, and `f64::MAX`), so exact ordering reduces
+    /// to lexicographic comparison on `(self.time, self.comp)` without intermediate overflow.
     pub fn cmp_f64(&self, target: f64) -> Ordering {
         if !target.is_finite() {
             return self.time.total_cmp(&target);
         }
-        if target < 0.0 {
-            return Ordering::Greater;
-        }
-        let (diff, err) = two_sum(self.time, -target);
-        let (hi, lo) = two_sum(diff, err + self.comp);
-        if hi > 0.0 || (hi == 0.0 && lo > 0.0) {
+        if self.time > target {
             Ordering::Greater
-        } else if hi < 0.0 || (hi == 0.0 && lo < 0.0) {
+        } else if self.time < target {
+            Ordering::Less
+        } else if self.comp > 0.0 {
+            Ordering::Greater
+        } else if self.comp < 0.0 {
             Ordering::Less
         } else {
             Ordering::Equal
@@ -243,5 +247,30 @@ mod tests {
         );
         assert_eq!(exact.cmp_f64(f64::INFINITY), Ordering::Less);
         assert_eq!(exact.cmp_f64(f64::NEG_INFINITY), Ordering::Greater);
+    }
+
+    #[test]
+    fn cmp_f64_does_not_overflow_at_f64_max() {
+        use std::cmp::Ordering;
+
+        let max_exact = Clock::from_parts(f64::MAX, 0.0).unwrap();
+        let max_below = Clock::from_parts(f64::MAX, -2.0_f64.powi(969)).unwrap();
+        let max_above = Clock::from_parts(f64::MAX, 2.0_f64.powi(969)).unwrap();
+        let prev_max = f64::from_bits(f64::MAX.to_bits() - 1);
+
+        // Targets where `f64::MAX - target` rounds up by 0.5 ulp and previously overflowed TwoSum.
+        for target in [
+            1.5 * 2.0_f64.powi(971),
+            3.5 * 2.0_f64.powi(971),
+            0.5 * f64::MAX,
+            prev_max,
+        ] {
+            assert_eq!(max_exact.cmp_f64(target), Ordering::Greater, "t={target:e}");
+            assert_eq!(max_below.cmp_f64(target), Ordering::Greater, "t={target:e}");
+            assert_eq!(max_above.cmp_f64(target), Ordering::Greater, "t={target:e}");
+        }
+        assert_eq!(max_exact.cmp_f64(f64::MAX), Ordering::Equal);
+        assert_eq!(max_below.cmp_f64(f64::MAX), Ordering::Less);
+        assert_eq!(max_above.cmp_f64(f64::MAX), Ordering::Greater);
     }
 }

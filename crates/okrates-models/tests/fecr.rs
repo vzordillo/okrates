@@ -1,6 +1,10 @@
 //! Validates the Fe–Cr single-vacancy model: detailed balance, barrier bounds,
 //! conservation and equilibrium occupation.
 
+// Pinned seeds and expected values were recorded with deprecated seed-only helpers
+// (`random_state`, `random_sites`, `run_replicas`); keeping them keeps those results reproducible.
+#![allow(deprecated)]
+
 use std::collections::HashMap;
 
 use okrates_core::ensemble::run_replicas;
@@ -700,4 +704,400 @@ fn tabulated_cycle_consistency_distinguishes_driven_fallback_from_conservative_t
         stiff_ln.is_finite() && stiff_ln.abs() <= 1e-11,
         "stiff_ln={stiff_ln}"
     );
+}
+
+/// Environment key of a mixed tabulated table used by the parity and pin tests.
+#[derive(Clone, Copy, PartialEq)]
+enum MixedKey {
+    Full(u8, u8, u8),
+    Pair(u8, u8),
+    Saddle(u8),
+    Wildcard,
+}
+
+/// `(species, key, forward_ev, reverse_ev, delta_ev, attempt_hz)` entries mixing all four key
+/// kinds; complementary keys are never both present, so each entry is its own record.
+fn mixed_table_entries() -> Vec<(Species, MixedKey, f64, f64, f64, f64)> {
+    let reachable = |cs: u8, ca: u8, cv: u8| {
+        ca.saturating_sub(4) + cv.saturating_sub(4) <= cs && cs <= ca.min(3) + cv.min(3)
+    };
+    let mut out = Vec::new();
+    for (sp, full_mod, pair_mod, saddles, wildcard, nu) in [
+        (Species::Fe, 0_u8, 0_u8, &[0_u8, 2, 4][..], true, 1.0e13),
+        (Species::Cr, 1, 1, &[1, 3][..], false, 1.2e13),
+    ] {
+        for cs in 0..=6_u8 {
+            for ca in 0..=7_u8 {
+                for cv in ca..=7_u8 {
+                    if reachable(cs, ca, cv) && (cs + 2 * ca + cv) % 3 == full_mod {
+                        let de = if ca == cv {
+                            0.0
+                        } else {
+                            0.01 * f64::from(cv - ca) + 0.002 * f64::from(cs)
+                        };
+                        let ef = 0.70 + 0.01 * f64::from(cs) + 0.003 * f64::from(ca);
+                        let hz = nu * (1.0 + 0.01 * f64::from(cs));
+                        out.push((sp, MixedKey::Full(cs, ca, cv), ef, ef - de, de, hz));
+                    }
+                }
+            }
+        }
+        for ca in 0..=7_u8 {
+            for cv in ca..=7_u8 {
+                if (ca + cv) % 2 == pair_mod {
+                    let de = 0.007 * f64::from(cv - ca);
+                    let ef = 0.65 + 0.004 * f64::from(ca);
+                    out.push((sp, MixedKey::Pair(ca, cv), ef, ef - de, de, nu * 1.05));
+                }
+            }
+        }
+        for &cs in saddles {
+            let ef = 0.62 + 0.01 * f64::from(cs);
+            out.push((sp, MixedKey::Saddle(cs), ef, ef, 0.0, nu * 0.95));
+        }
+        if wildcard {
+            out.push((sp, MixedKey::Wildcard, 0.66, 0.66, 0.0, nu));
+        }
+    }
+    out
+}
+
+fn mixed_tabulated() -> okrates_models::tabulated::TabulatedEnergetics {
+    use okrates_schema::{BarrierRecord, BarrierSet};
+    let records = mixed_table_entries()
+        .into_iter()
+        .enumerate()
+        .map(|(i, (sp, key, ef, er, de, hz))| BarrierRecord {
+            id: format!("r{i}"),
+            migrating_species: sp.name().to_string(),
+            env_key: match key {
+                MixedKey::Full(cs, ca, cv) => format!("cr_saddle={cs},cr_atom={ca},cr_vac={cv}"),
+                MixedKey::Pair(ca, cv) => format!("cr_atom={ca},cr_vac={cv}"),
+                MixedKey::Saddle(cs) => format!("cr_saddle={cs}"),
+                MixedKey::Wildcard => "*".to_string(),
+            },
+            forward_barrier_ev: ef,
+            reverse_barrier_ev: er,
+            delta_energy_ev: de,
+            attempt_frequency_hz: hz,
+            reverse_attempt_frequency_hz: None,
+            barrier_std_ev: None,
+            temp_range_k: None,
+            provenance: None,
+        })
+        .collect();
+    okrates_models::tabulated::TabulatedEnergetics::new(
+        BarrierSet::new("mixed", 1e-12, records).unwrap(),
+    )
+    .unwrap()
+}
+
+/// Documented lookup precedence (module docs of `tabulated`), evaluated by linear scan:
+/// returns `(barrier_ev, delta_ev, attempt_hz)`.
+fn mixed_reference(sp: Species, cs: u8, ca: u8, cv: u8) -> Option<(f64, f64, f64)> {
+    let entries = mixed_table_entries();
+    let find = |key: MixedKey| {
+        entries
+            .iter()
+            .find(|e| e.0 == sp && e.1 == key)
+            .map(|&(_, _, ef, er, de, hz)| (ef, er, de, hz))
+    };
+    let fwd = |(ef, _, de, hz): (f64, f64, f64, f64)| (ef, de, hz);
+    let rev = |(_, er, de, hz): (f64, f64, f64, f64)| (er, -de, hz);
+    find(MixedKey::Full(cs, ca, cv))
+        .map(fwd)
+        .or_else(|| {
+            (ca != cv)
+                .then(|| find(MixedKey::Full(cs, cv, ca)).map(rev))
+                .flatten()
+        })
+        .or_else(|| find(MixedKey::Pair(ca, cv)).map(fwd))
+        .or_else(|| {
+            (ca != cv)
+                .then(|| find(MixedKey::Pair(cv, ca)).map(rev))
+                .flatten()
+        })
+        .or_else(|| find(MixedKey::Saddle(cs)).map(fwd))
+        .or_else(|| find(MixedKey::Wildcard).map(fwd))
+}
+
+/// Every reachable `(cs, ca, cv)` environment of both jumping species, along all 8 jump
+/// directions, resolves bit-exactly to the documented precedence over the table records.
+#[test]
+fn tabulated_lookup_matches_documented_precedence_on_every_reachable_environment() {
+    let lattice = BccLattice::new([3, 3, 3]).unwrap();
+    let tab = mixed_tabulated();
+    let v = lattice.site_at([0, 0, 0]).unwrap();
+    let mut checked = 0;
+    for dir in 0..8 {
+        let a = lattice.neighbor(v, dir);
+        let split = |center: usize, other: usize| -> (Vec<usize>, Vec<usize>) {
+            lattice
+                .neighbors(center)
+                .iter()
+                .copied()
+                .filter(|&k| k != other)
+                .partition(|k| lattice.second_neighbors(other).contains(k))
+        };
+        let (sa, na) = split(a, v);
+        let (sv, nv) = split(v, a);
+        assert_eq!([sa.len(), na.len(), sv.len(), nv.len()], [3, 4, 3, 4]);
+        for jumper in [Species::Fe, Species::Cr] {
+            for xs_a in 0..=3 {
+                for xn_a in 0..=4 {
+                    for xs_v in 0..=3 {
+                        for xn_v in 0..=4 {
+                            let mut occ = vec![Species::Fe; lattice.site_count()];
+                            for &k in sa[..xs_a].iter().chain(&na[..xn_a]) {
+                                occ[k] = Species::Cr;
+                            }
+                            for &k in sv[..xs_v].iter().chain(&nv[..xn_v]) {
+                                occ[k] = Species::Cr;
+                            }
+                            occ[v] = Species::Vacancy;
+                            occ[a] = jumper;
+                            let (cs, ca, cv) = (xs_a + xs_v, xs_a + xn_a, xs_v + xn_v);
+                            let want = mixed_reference(jumper, cs as u8, ca as u8, cv as u8);
+                            let got = (
+                                tab.barrier(&lattice, &occ, v, a),
+                                tab.transition_delta_ev(&lattice, &occ, v, a),
+                                tab.jump_attempt_frequency(&lattice, &occ, v, a),
+                            );
+                            match want {
+                                Some((b, de, hz)) => {
+                                    assert_eq!(
+                                        got.0.to_bits(),
+                                        b.to_bits(),
+                                        "{dir} {cs} {ca} {cv}"
+                                    );
+                                    assert_eq!(
+                                        got.1.to_bits(),
+                                        de.to_bits(),
+                                        "{dir} {cs} {ca} {cv}"
+                                    );
+                                    assert_eq!(got.2.map(f64::to_bits), Some(hz.to_bits()));
+                                }
+                                None => {
+                                    assert!(got.0.is_nan() && got.1.is_nan() && got.2.is_none());
+                                }
+                            }
+                            checked += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(checked, 8 * 2 * 400);
+}
+
+fn fnv1a(hash: u64, word: u64) -> u64 {
+    (hash ^ word).wrapping_mul(0x0000_0100_0000_01b3)
+}
+
+/// Bit-level pin of the tabulated barrier, delta and attempt-frequency lookups over random
+/// alloys (table lookups only, so the digest is target-independent).
+#[test]
+fn tabulated_lookup_bits_are_pinned() {
+    let lattice = BccLattice::new([4, 4, 4]).unwrap();
+    let tab = mixed_tabulated();
+    let helper = model([4, 4, 4]);
+    let mut digest = 0xcbf2_9ce4_8422_2325_u64;
+    for (n_cr, seed) in [(13_usize, 1_u64), (40, 2), (64, 3), (100, 4), (120, 5)] {
+        for rep in 0..20 {
+            let state = helper
+                .random_state(n_cr, 50_000 + 100 * seed + rep)
+                .unwrap();
+            let (occ, v) = (state.occupancy(), state.vacancy());
+            for &a in lattice.neighbors(v) {
+                let hz = tab.jump_attempt_frequency(&lattice, occ, v, a);
+                for word in [
+                    tab.barrier(&lattice, occ, v, a).to_bits(),
+                    tab.transition_delta_ev(&lattice, occ, v, a).to_bits(),
+                    hz.map_or(u64::MAX, f64::to_bits),
+                ] {
+                    digest = fnv1a(digest, word);
+                }
+            }
+        }
+    }
+    println!("tabulated_lookup_bits digest {digest}");
+    assert_eq!(digest, TABULATED_LOOKUP_DIGEST);
+}
+
+const TABULATED_LOOKUP_DIGEST: u64 = 14321071090381780083;
+
+/// A complete conservative `cr_saddle`-resolved table over exactly the 256 geometrically
+/// reachable BCC `(cs, ca, cv)` shells (cs-dependent KRA, `c_sp != 0`) is globally
+/// conservative, with or without a symmetric `"*"` fallback that unreachable asymmetric shells
+/// would hit; a non-conservative reachable shell is still detected.
+#[test]
+fn tabulated_conservative_check_covers_exactly_the_reachable_shells() {
+    use okrates_models::tabulated::TabulatedEnergetics;
+    use okrates_schema::{BarrierRecord, BarrierSet};
+
+    let reachable = |cs: u8, ca: u8, cv: u8| {
+        ca.saturating_sub(4) + cv.saturating_sub(4) <= cs && cs <= ca.min(3) + cv.min(3)
+    };
+    let record = |sp: &str, key: String, base: f64, de: f64, nu: f64| BarrierRecord {
+        id: format!("{sp}:{key}"),
+        migrating_species: sp.to_string(),
+        env_key: key,
+        forward_barrier_ev: base + 0.5 * de,
+        reverse_barrier_ev: base - 0.5 * de,
+        delta_energy_ev: de,
+        attempt_frequency_hz: nu,
+        reverse_attempt_frequency_hz: None,
+        barrier_std_ev: None,
+        temp_range_k: None,
+        provenance: None,
+    };
+    let mut records = Vec::new();
+    let mut shells = 0;
+    for (sp, e0, kra_cs, c_sp, nu) in [
+        ("Fe", 0.65_f64, 0.011_f64, 0.02_f64, 1.0e13),
+        ("Cr", 0.58, -0.007, -0.015, 1.2e13),
+    ] {
+        for ca in 0..=7_u8 {
+            for cv in 0..=7_u8 {
+                for cs in (0..=6_u8).filter(|&cs| reachable(cs, ca, cv)) {
+                    shells += 1;
+                    if cv >= ca {
+                        let de = c_sp * (f64::from(cv) - f64::from(ca));
+                        let key = format!("cr_saddle={cs},cr_atom={ca},cr_vac={cv}");
+                        records.push(record(sp, key, e0 + kra_cs * f64::from(cs), de, nu));
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(shells, 2 * 256);
+    let build = |records: Vec<BarrierRecord>| {
+        TabulatedEnergetics::new(BarrierSet::new("reachable", 1e-12, records).unwrap()).unwrap()
+    };
+    assert!(build(records.clone()).is_globally_conservative(1e-12));
+
+    let mut with_wildcard = records.clone();
+    with_wildcard.push(record("Fe", "*".to_string(), 0.65, 0.0, 1.0e13));
+    with_wildcard.push(record("Cr", "*".to_string(), 0.58, 0.0, 1.2e13));
+    assert!(build(with_wildcard).is_globally_conservative(1e-12));
+
+    let key = "cr_saddle=1,cr_atom=0,cr_vac=1";
+    let shell = records
+        .iter()
+        .position(|r| r.migrating_species == "Fe" && r.env_key == key);
+    records[shell.unwrap()] = record("Fe", key.to_string(), 0.661, 0.03, 1.0e13);
+    assert!(!build(records).is_globally_conservative(1e-12));
+}
+
+/// `k_B T` underflowing to zero is rejected; at `T = 10 K` (Boltzmann factor below
+/// `f64::MIN_POSITIVE`) the rate is evaluated in log space, bit-equal to `vacancy::jump_rate`,
+/// instead of underflowing to zero; in the normal range it is the direct product.
+#[test]
+fn rate_uses_log_space_below_boltzmann_underflow_and_rejects_zero_kt() {
+    use okrates_models::vacancy::jump_rate;
+    let lattice = BccLattice::new([3, 3, 3]).unwrap();
+    let flat = || PairEnergetics::new([[0.0; 3]; 3], 0.65, 0.65).unwrap();
+    assert_eq!(
+        FeCrModel::new(lattice.clone(), flat(), ATTEMPT_FREQUENCY, 1e-320).unwrap_err(),
+        FeCrError::Temperature(1e-320)
+    );
+    let cold = FeCrModel::new(lattice.clone(), flat(), ATTEMPT_FREQUENCY, 10.0).unwrap();
+    let state = cold.random_state(5, 3).unwrap();
+    let expected = jump_rate(ATTEMPT_FREQUENCY, 0.65, 10.0).unwrap();
+    assert!(expected > 0.0 && expected < f64::MIN_POSITIVE);
+    let warm = FeCrModel::new(lattice, flat(), ATTEMPT_FREQUENCY, TEMPERATURE_K).unwrap();
+    let direct = ATTEMPT_FREQUENCY * (-0.65 / warm.kt()).exp();
+    for d in 0..8 {
+        assert_eq!(cold.barrier(&state, d), 0.65);
+        assert_eq!(
+            cold.rate(&state, d).to_bits(),
+            expected.to_bits(),
+            "dir {d}"
+        );
+        assert_eq!(warm.rate(&state, d).to_bits(), direct.to_bits(), "dir {d}");
+    }
+}
+
+#[test]
+fn tabulated_direct_queries_reject_small_lattice_when_saddle_shell_is_used() {
+    use okrates_models::tabulated::TabulatedEnergetics;
+    use okrates_schema::{BarrierRecord, BarrierSet};
+
+    let rec = |id: &str, sp: &str, env_key: &str| BarrierRecord {
+        id: id.to_string(),
+        migrating_species: sp.to_string(),
+        env_key: env_key.to_string(),
+        forward_barrier_ev: 0.65,
+        reverse_barrier_ev: 0.65,
+        delta_energy_ev: 0.0,
+        attempt_frequency_hz: 1.0e13,
+        reverse_attempt_frequency_hz: None,
+        barrier_std_ev: None,
+        temp_range_k: None,
+        provenance: None,
+    };
+
+    let tab_with_saddle = TabulatedEnergetics::new(
+        BarrierSet::new(
+            "saddle_with_wildcard_fallback",
+            1e-12,
+            vec![
+                rec("fe_s0", "Fe", "cr_saddle=0"),
+                rec("fe_all", "Fe", "*"),
+                rec("cr_s0", "Cr", "cr_saddle=0"),
+                rec("cr_all", "Cr", "*"),
+            ],
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let tab_pair_only = TabulatedEnergetics::new(
+        BarrierSet::new(
+            "pair_only_small_box",
+            1e-12,
+            vec![rec("fe_all", "Fe", "*"), rec("cr_all", "Cr", "*")],
+        )
+        .unwrap(),
+    )
+    .unwrap();
+
+    let valid_3 = BccLattice::new([3, 3, 3]).unwrap();
+    let mut occ_3 = vec![Species::Fe; valid_3.site_count()];
+    occ_3[0] = Species::Vacancy;
+    let atom_3 = valid_3.neighbor(0, 0);
+    occ_3[atom_3] = Species::Cr;
+    assert_eq!(tab_with_saddle.barrier(&valid_3, &occ_3, 0, atom_3), 0.65);
+    assert_eq!(
+        tab_with_saddle.jump_attempt_frequency(&valid_3, &occ_3, 0, atom_3),
+        Some(1.0e13)
+    );
+
+    for cells in [[2, 2, 2], [2, 3, 3], [3, 2, 3], [3, 3, 2]] {
+        let small = BccLattice::new(cells).unwrap();
+        let mut occ = vec![Species::Fe; small.site_count()];
+        occ[0] = Species::Vacancy;
+        let atom = small.neighbor(0, 0);
+        occ[atom] = Species::Cr;
+
+        assert!(tab_with_saddle.barrier(&small, &occ, 0, atom).is_nan());
+        assert!(
+            tab_with_saddle
+                .transition_delta_ev(&small, &occ, 0, atom)
+                .is_nan()
+        );
+        assert!(
+            tab_with_saddle
+                .jump_attempt_frequency(&small, &occ, 0, atom)
+                .is_none()
+        );
+        let (b, hz) = tab_with_saddle.jump_parameters(&small, &occ, 0, atom);
+        assert!(b.is_nan() && hz.is_none());
+
+        assert_eq!(tab_pair_only.barrier(&small, &occ, 0, atom), 0.65);
+        assert_eq!(
+            tab_pair_only.jump_attempt_frequency(&small, &occ, 0, atom),
+            Some(1.0e13)
+        );
+    }
 }

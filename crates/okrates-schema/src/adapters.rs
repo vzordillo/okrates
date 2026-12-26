@@ -126,7 +126,7 @@ pub fn import_pymatgen_vasp_json(json: &str) -> Result<BarrierSet, AdapterError>
     Ok(BarrierSet::new(doc.name, doc.tolerance_ev, records)?)
 }
 
-/// Exports a validated [`BarrierSet`] as a three-point NEB image summary (`[0.0, E_fwd, dE]`).
+/// Exports a validated [`BarrierSet`] as a three-point NEB image summary (`[0.0, E_fwd, E_fwd - E_rev]`).
 ///
 /// This is a lossy external format projection: `reverse_attempt_frequency_hz`, full multi-image
 /// pathways, and distinct per-task workflows are omitted. Use [`BarrierSet::to_json_pretty`] and
@@ -140,7 +140,11 @@ pub fn export_pymatgen_vasp_json(set: &BarrierSet) -> Result<String, AdapterErro
             task_id: rec.id.clone(),
             migrating_specie: rec.migrating_species.clone(),
             env_key: rec.env_key.clone(),
-            image_energies_ev: vec![0.0, rec.forward_barrier_ev, rec.delta_energy_ev],
+            image_energies_ev: vec![
+                0.0,
+                rec.forward_barrier_ev,
+                rec.forward_barrier_ev - rec.reverse_barrier_ev,
+            ],
             v0_hz: rec.attempt_frequency_hz,
             functional: rec.provenance.as_ref().and_then(|p| p.functional.clone()),
             barrier_std_ev: rec.barrier_std_ev,

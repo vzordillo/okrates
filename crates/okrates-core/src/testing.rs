@@ -15,7 +15,9 @@ pub fn ln_gamma(z: f64) -> f64 {
         1.505_632_735_149_311_6e-7,
     ];
     if z < 0.5 {
-        return (std::f64::consts::PI / (std::f64::consts::PI * z).sin()).ln() - ln_gamma(1.0 - z);
+        return std::f64::consts::PI.ln()
+            - (std::f64::consts::PI * z).sin().ln()
+            - ln_gamma(1.0 - z);
     }
     let z = z - 1.0;
     let mut sum = C[0];
@@ -24,6 +26,91 @@ pub fn ln_gamma(z: f64) -> f64 {
     }
     let t = z + G + 0.5;
     0.5 * (2.0 * std::f64::consts::PI).ln() + (z + 0.5) * t.ln() - t + sum.ln()
+}
+
+/// Temme's uniform asymptotic expansion for `Q(a, x)` at large `a` (DLMF §8.12.18–19).
+fn gamma_q_temme(a: f64, x: f64) -> f64 {
+    // Exact Taylor coefficients of `c_0(eta)` and `c_1(eta)` around `eta = 0`.
+    const C0: [f64; 14] = [
+        -3.333_333_333_333_333e-1,
+        8.333_333_333_333_333e-2,
+        -1.481_481_481_481_481_5e-2,
+        1.157_407_407_407_407_3e-3,
+        3.527_336_860_670_194e-4,
+        -1.787_551_440_329_218e-4,
+        3.919_263_178_522_438e-5,
+        -2.185_448_510_679_992e-6,
+        -1.854_062_210_715_16e-6,
+        8.296_711_340_953_087e-7,
+        -1.766_595_273_682_607_8e-7,
+        6.707_853_543_401_498e-9,
+        1.026_180_978_424_030_9e-8,
+        -4.382_036_018_453_353e-9,
+    ];
+    const C1: [f64; 14] = [
+        -1.851_851_851_851_852e-3,
+        -3.472_222_222_222_222e-3,
+        2.645_502_645_502_645_4e-3,
+        -9.902_263_374_485_596e-4,
+        2.057_613_168_724_279_8e-4,
+        -4.018_775_720_164_609e-7,
+        -1.809_855_033_448_997_7e-5,
+        7.649_160_916_081_11e-6,
+        -1.612_090_089_456_344_6e-6,
+        4.647_127_802_807_434e-9,
+        1.378_633_446_915_721e-7,
+        -5.752_545_603_517_705e-8,
+        1.195_162_859_977_814_8e-8,
+        -1.754_324_171_974_764_7e-11,
+    ];
+
+    let mu = (x - a) / a;
+    let eta = if mu.abs() < 0.15 {
+        let mut s = 0.0;
+        let mut p = 1.0;
+        for k in 0..24 {
+            s += p / (k + 2) as f64;
+            p *= -mu;
+        }
+        mu * (2.0 * s).sqrt()
+    } else {
+        let lam = x / a;
+        let t = 2.0 * (lam - 1.0 - lam.ln());
+        t.max(0.0).sqrt().copysign(mu)
+    };
+
+    let y = eta * (0.5 * a).sqrt();
+    if y >= 27.5 {
+        return 0.0;
+    }
+    if y <= -27.5 {
+        return 1.0;
+    }
+
+    let (c0, c1) = if eta.abs() < 0.2 {
+        let eval = |coeffs: &[f64; 14]| -> f64 {
+            let mut acc = 0.0;
+            for &c in coeffs.iter().rev() {
+                acc = acc * eta + c;
+            }
+            acc
+        };
+        (eval(&C0), eval(&C1))
+    } else {
+        let lam = x / a;
+        let c0 = 1.0 / mu - 1.0 / eta;
+        let c1 = 1.0 / (eta * eta * eta) - lam / (mu * mu * mu) - 1.0 / (12.0 * mu);
+        (c0, c1)
+    };
+
+    let y2 = y * y;
+    let half_erfc = if y >= 0.0 {
+        0.5 * gamma_q(0.5, y2)
+    } else {
+        1.0 - 0.5 * gamma_q(0.5, y2)
+    };
+    let rem = (-y2).exp() / ((2.0 * std::f64::consts::PI).sqrt() * a.sqrt()) * (c0 + c1 / a);
+    (half_erfc + rem).clamp(0.0, 1.0)
 }
 
 /// Regularized upper incomplete gamma `Q(a, x) = 1 - P(a, x)`.
@@ -36,7 +123,10 @@ pub fn gamma_q(a: f64, x: f64) -> f64 {
     if !x.is_finite() {
         return 0.0;
     }
-    if x < a + 1.0 {
+    if a >= 1e5 {
+        return gamma_q_temme(a, x);
+    }
+    if x < a || x - a < 1.0 {
         let mut term = 1.0;
         let mut sum = 1.0;
         for n in 1..=10_000 {
@@ -50,7 +140,7 @@ pub fn gamma_q(a: f64, x: f64) -> f64 {
         (1.0 - p).clamp(0.0, 1.0)
     } else {
         const TINY: f64 = 1e-300;
-        let mut b = x + 1.0 - a;
+        let mut b = (x - a) + 1.0;
         let mut c = 1.0 / TINY;
         let mut d = 1.0 / b;
         let mut h = d;
@@ -163,7 +253,7 @@ pub fn ks_pvalue(d: f64, n: usize) -> f64 {
     );
     let root_n = (n as f64).sqrt();
     let lambda = (root_n + 0.12 + 0.11 / root_n) * d;
-    if lambda <= 0.0 {
+    if lambda < 0.04 {
         return 1.0;
     }
     if lambda < 0.8 {
@@ -501,8 +591,25 @@ impl Dd {
     #[inline]
     fn mul(self, rhs: Self) -> Self {
         let (p, e) = dd_two_prod(self.0, rhs.0);
+        if !p.is_finite() {
+            return Self(p, 0.0);
+        }
         let (hi, lo) = dd_two_sum(p, e + self.0 * rhs.1 + self.1 * rhs.0);
         Self(hi, lo)
+    }
+
+    #[inline]
+    fn div(self, rhs: Self) -> Self {
+        let q1 = self.0 / rhs.0;
+        if !q1.is_finite() {
+            return Self(q1, 0.0);
+        }
+        let r = self.add(rhs.mul(Self::from_f64(q1)).neg());
+        let q2 = r.0 / rhs.0;
+        let r2 = r.add(rhs.mul(Self::from_f64(q2)).neg());
+        let q3 = r2.0 / rhs.0;
+        let (hi, lo) = dd_two_sum(q1, q2);
+        Self(hi, lo).add(Self::from_f64(q3))
     }
 
     #[inline]
@@ -536,7 +643,11 @@ fn dd_mat_mul(a: &[Vec<Dd>], b: &[Vec<Dd>]) -> Vec<Vec<Dd>> {
                 continue;
             }
             for j in 0..n {
-                out[i][j] = out[i][j].add(aik.mul(b[k][j]));
+                let bkj = b[k][j];
+                if bkj.0 == 0.0 && bkj.1 == 0.0 && !aik.0.is_nan() {
+                    continue;
+                }
+                out[i][j] = out[i][j].add(aik.mul(bkj));
             }
         }
     }
@@ -556,6 +667,59 @@ fn reanchor_zero_row_sums(m: &mut [Vec<Dd>], closed_zero_rows: &[bool]) {
         }
         row[i] = off.neg();
     }
+}
+
+fn normalize_closed_rows(p: &mut [Vec<Dd>], closed_zero_rows: &[bool]) {
+    for (row, &closed) in p.iter_mut().zip(closed_zero_rows) {
+        if !closed {
+            continue;
+        }
+        let mut sum = Dd::ZERO;
+        for &cell in row.iter() {
+            sum = sum.add(cell);
+        }
+        if sum.0 > 0.0 && sum.0.is_finite() && !(sum.0 == 1.0 && sum.1 == 0.0) {
+            for cell in row.iter_mut() {
+                *cell = cell.div(sum);
+            }
+        }
+    }
+}
+
+fn exp_scaled_dd(
+    mut scaled: Vec<Vec<Dd>>,
+    scale_exp: u32,
+    closed_zero_rows: &[bool],
+) -> Vec<Vec<Dd>> {
+    let n = scaled.len();
+    let any_closed = closed_zero_rows.iter().any(|&c| c);
+    if any_closed {
+        reanchor_zero_row_sums(&mut scaled, closed_zero_rows);
+    }
+    let mut p = scaled.clone();
+    for (i, row) in p.iter_mut().enumerate() {
+        row[i] = row[i].add(Dd::from_f64(1.0));
+    }
+    let mut term = scaled.clone();
+    for k in 2..=25 {
+        let next = dd_mat_mul(&term, &scaled);
+        for i in 0..n {
+            for j in 0..n {
+                term[i][j] = next[i][j].div_u32(k);
+                p[i][j] = p[i][j].add(term[i][j]);
+            }
+        }
+    }
+    if any_closed {
+        normalize_closed_rows(&mut p, closed_zero_rows);
+    }
+    for _ in 0..scale_exp {
+        p = dd_mat_mul(&p, &p);
+        if any_closed {
+            normalize_closed_rows(&mut p, closed_zero_rows);
+        }
+    }
+    p
 }
 
 fn expm1_scaled_dd(
@@ -676,19 +840,9 @@ pub fn mat_exp(m: &[Vec<f64>]) -> Vec<Vec<f64>> {
         .iter()
         .map(|row| row.iter().map(|&v| Dd::from_f64((v * f1) * f2)).collect())
         .collect();
-    let a = expm1_scaled_dd(scaled, scale_exp, &closed_zero_rows);
-    (0..n)
-        .map(|i| {
-            (0..n)
-                .map(|j| {
-                    if i == j {
-                        a[i][j].add(Dd::from_f64(1.0)).to_f64()
-                    } else {
-                        a[i][j].to_f64()
-                    }
-                })
-                .collect()
-        })
+    let p = exp_scaled_dd(scaled, scale_exp, &closed_zero_rows);
+    p.into_iter()
+        .map(|row| row.into_iter().map(Dd::to_f64).collect())
         .collect()
 }
 

@@ -14,7 +14,7 @@ sites = sorted({site for _, _, a, b, _ in jumps for site in (a, b)})
 rows = {site: 170 - 146 * i / (len(sites) - 1) for i, site in enumerate(sites)}
 subscript = str.maketrans("0123456789", "₀₁₂₃₄₅₆₇₈₉")
 
-print('<svg xmlns="http://www.w3.org/2000/svg" role="img" viewBox="0 0 640 230" width="100%">')
+print('<svg xmlns="http://www.w3.org/2000/svg" role="img" viewBox="0 0 640 236" width="100%">')
 print('<title>Random walk over time</title>')
 print('<desc>Horizontal segments show residence times. Dashed jumps connect sites '
       + ' → '.join(map(str, [jumps[0][2], *(j[3] for j in jumps)])) + '.</desc>')

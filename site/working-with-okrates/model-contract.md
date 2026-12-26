@@ -14,7 +14,7 @@ one step by step.
 | `Model` | `enumerate_events(state, emit)` lists every possible event with its rate; `apply(state, event)` performs it | `Simulation` (direct catalog) |
 | `ReversibleModel: Model` | `apply_reversible` returns an undo token; `undo(state, token)` restores the state | rollback after a successful jump |
 | `IncrementalModel: ReversibleModel` | fixed integer slots: `slot_count`, `slot_rate`, `slot_event`, `affected_slots` | `IncrementalSimulation` (sum-tree catalog) |
-| `Checkpointable: Model` | `MODEL_ID`, `encode_params`, `encode_state`, `decode_state` | `checkpoint` / `resume` ({ref}`checkpoints`) |
+| `Checkpointable: Model` | `MODEL_ID`, `encode_params`, `encode_state`, `decode_state` (optional `legacy_params`) | `checkpoint` / `resume` ({ref}`checkpoints`) |
 
 In terms of the {ref}`notation <notation>` of the Fundamentals part, the state
 is $x$, an event is a transition $x \to y$, and the rates emitted for $x$
@@ -28,10 +28,10 @@ checked by `Rate::new`: NaN, infinite and negative values are errors
 (`SimError::InvalidRate`), zero disables the event and $-0$ is treated
 as zero.
 
-**Enumeration order.** The direct catalog selects by scanning the rates
-in the order the model emits them ({eq}`eq-select-rule`). The same state
-must therefore emit events in the same order every time, or the same
-random numbers select different events and runs are not reproducible.
+**Enumeration order.** The direct catalog forms cumulative prefix sums of
+the rates in the order the model emits them ({eq}`eq-select-rule`). The
+same state must therefore emit events in the same order every time, or the
+same random numbers select different events and runs are not reproducible.
 Iterate over ordered containers, not hash maps.
 
 **Atomic `apply`.** When `apply` returns an error, every observable and

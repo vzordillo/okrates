@@ -26,18 +26,19 @@ def arrow(x, y, end_x, end_y):
             'marker-end="url(#step-arrow)"/>')
 
 
-loop = diagram(210, "One kinetic Monte Carlo step",
+loop = diagram(186, "One kinetic Monte Carlo step",
                "Stop at zero total rate. Otherwise use independent uniform draws u and v "
-               "for the clock and event selection, apply the event and repeat.")
+               "for the clock and event selection, let observers sample x(t) up to the "
+               "new clock, apply the event and repeat.")
 loop.append('<defs><marker id="step-arrow" markerWidth="7" markerHeight="6" '
             'refX="7" refY="3" orient="auto"><path class="ok-ink" d="M0 0L7 3L0 6Z"/>'
             '</marker></defs>')
 boxes = [
     (6, 78, "state x", ""),
     (102, 96, "rates rᵢ(x)", "R = Σ rᵢ"),
-    (222, 78, "R = 0 ?", ""),
-    (332, 128, "select i", 'Σ<tspan baseline-shift="sub" font-size="10">j≤i</tspan> rⱼ > vR'),
-    (484, 138, "advance clock", "t ← t − ln u / R"),
+    (216, 78, "R = 0 ?", ""),
+    (324, 128, "select i", 'Σ<tspan baseline-shift="sub" font-size="10">j≤i</tspan> rⱼ > vR'),
+    (474, 138, "advance clock", "t ← t − ln u / R"),
     (646, 108, "apply x → x′", ""),
 ]
 for i, (x, width, title, detail) in enumerate(boxes):
@@ -53,16 +54,17 @@ for i, (x, width, title, detail) in enumerate(boxes):
         loop.append(arrow(left + span, 65, x, 65))
 
 loop.extend([
-    label(316, 58, "no", "ok-muted"),
-    arrow(261, 90, 261, 110),
-    label(278, 103, "yes", "ok-muted"),
-    '<rect class="ok-muted" x="203" y="110" width="116" height="24" stroke-width="1" fill="none"/>',
-    label(261, 126, "absorbed: stop", "ok-muted"),
-    '<path class="ok-ink" fill="none" d="M670 90V140H45V90" marker-end="url(#step-arrow)"/>',
-    label(380, 157, "next step", "ok-muted"),
-    arrow(730, 90, 730, 160),
-    '<rect class="ok-muted" x="594" y="160" width="160" height="30" stroke-width="1" fill="none"/>',
-    label(674, 179, "observers sample x(t)", "ok-muted"),
+    label(309, 58, "no", "ok-muted"),
+    arrow(255, 90, 255, 110),
+    label(272, 103, "yes", "ok-muted"),
+    '<rect class="ok-muted" x="197" y="110" width="116" height="26" stroke-width="1" fill="none"/>',
+    label(255, 127, "absorbed: stop", "ok-muted"),
+    '<circle cx="626" cy="65" r="2" style="fill: var(--ok-ink)"/>',
+    arrow(626, 65, 626, 110),
+    '<rect class="ok-muted" x="542" y="110" width="168" height="26" stroke-width="1" fill="none"/>',
+    label(626, 127, "observers sample x(t)", "ok-muted"),
+    '<path class="ok-ink" fill="none" d="M730 90V156H45V90" marker-end="url(#step-arrow)"/>',
+    label(388, 173, "next step", "ok-muted"),
     '</svg>',
 ])
 (out / "step-loop.svg").write_text("\n".join(loop) + "\n")

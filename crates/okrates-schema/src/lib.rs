@@ -30,7 +30,7 @@
 //!         provenance: None,
 //!     }],
 //! )?;
-//! assert_eq!(set.content_sha256()?.len(), 64);
+//! assert_eq!(set.canonical_sha256().len(), 64);
 //! # Ok(())
 //! # }
 //! ```

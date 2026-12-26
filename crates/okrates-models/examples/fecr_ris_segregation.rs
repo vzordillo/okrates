@@ -250,10 +250,13 @@ fn fmt_opt(v: Option<f64>) -> String {
 }
 
 /// Formats a fit quantity: `na` without a fit, `bound-limited` when the optimum sits at the
-/// search limit (the value is not determined by the sampled doses).
+/// search limit (the value is not determined by the sampled doses), and `fast-unresolved` when
+/// the relaxation precedes the first sampled dose and the quantity is withheld (`NaN`); a
+/// finite plateau of a fast-unresolved fit stays numeric.
 fn fmt_fit(fit: Option<RelaxationFit>, get: impl Fn(&RelaxationFit) -> f64) -> String {
     match fit {
         Some(f) if f.bound_limited => "bound-limited".to_string(),
+        Some(f) if f.fast_unresolved && get(&f).is_nan() => "fast-unresolved".to_string(),
         other => fmt_opt(other.as_ref().map(get)),
     }
 }
@@ -443,4 +446,37 @@ fn main() {
     );
     println!("wall_s={wall_s:.4}");
     println!("us_per_step={us_per_step:.2}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RelaxationFit, fmt_fit};
+
+    fn fit(phi_rel: f64, y_inf: f64, bound_limited: bool, fast_unresolved: bool) -> RelaxationFit {
+        RelaxationFit {
+            phi_rel,
+            y_inf,
+            y0: 0.1,
+            rmse: 1e-3,
+            r2: 0.99,
+            bound_limited,
+            fast_unresolved,
+        }
+    }
+
+    #[test]
+    fn fmt_fit_reports_status_tokens_instead_of_nan() {
+        let phi = |f: &RelaxationFit| f.phi_rel;
+        let y_inf = |f: &RelaxationFit| f.y_inf;
+        assert_eq!(fmt_fit(None, phi), "na");
+        let bound = Some(fit(f64::NAN, f64::NAN, true, false));
+        assert_eq!(fmt_fit(bound, phi), "bound-limited");
+        assert_eq!(fmt_fit(bound, y_inf), "bound-limited");
+        let fast = Some(fit(f64::NAN, 0.25, false, true));
+        assert_eq!(fmt_fit(fast, phi), "fast-unresolved");
+        assert_eq!(fmt_fit(fast, y_inf), "2.500000000000e-1");
+        let resolved = Some(fit(0.5, 0.25, false, false));
+        assert_eq!(fmt_fit(resolved, phi), "5.000000000000e-1");
+        assert_eq!(fmt_fit(resolved, y_inf), "2.500000000000e-1");
+    }
 }

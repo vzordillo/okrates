@@ -2,6 +2,10 @@
 //! jump and creation geometry, recombination, sink absorption, catalog equivalence,
 //! checkpoints, and the dumbbell saddle refit at T (T16).
 
+// Pinned seeds and expected values were recorded with deprecated seed-only helpers
+// (`random_state`, `random_sites`, `run_replicas`); keeping them keeps those results reproducible.
+#![allow(deprecated)]
+
 use std::collections::HashMap;
 use std::fs;
 
@@ -2375,6 +2379,208 @@ fn t20_defect_pool_capacity_invariance_and_literature_parameter_audit() {
             } else {
                 reference = Some(snap);
             }
+        }
+    }
+}
+
+/// At `T = 10.8 K` the pure-Fe vacancy Boltzmann factor is below `f64::MIN_POSITIVE`: the rate
+/// is evaluated in log space, bit-equal to `vacancy::jump_rate` with the same barrier, instead
+/// of underflowing to zero.
+#[test]
+fn rate_uses_log_space_below_boltzmann_underflow() {
+    use okrates_models::vacancy::jump_rate;
+    let t = 10.8;
+    let m = model([6, 6, 6], t, 2);
+    let n = m.lattice().site_count();
+    let site = pos_site(&m, [4, 4, 4]);
+    let s = m
+        .state_with_defects(vec![Species::Fe; n], &[Defect::Vacancy { site }], 1)
+        .unwrap();
+    let nu = Martinez2012::new(t)
+        .unwrap()
+        .attempt_frequency(Species::Fe)
+        .unwrap();
+    for jump in 0..8 {
+        let b = m.barrier(&s, 0, jump);
+        assert!(
+            (-b / (BOLTZMANN_EV_PER_K * t)).exp() < f64::MIN_POSITIVE,
+            "b = {b}"
+        );
+        let expected = jump_rate(nu, b, t).unwrap();
+        assert_eq!(
+            m.rate(&s, 0, jump).to_bits(),
+            expected.to_bits(),
+            "jump {jump}"
+        );
+    }
+}
+
+#[test]
+fn adjacent_dumbbell_cluster_and_dense_50_defect_recombination_preserve_zero_ulp_parity() {
+    use okrates_core::verify_incremental_step_parity;
+
+    // 1. 3-dumbbell 1NN cluster + vacancy with negative saddle shift: Direct vs Incremental 0-ULP parity.
+    let m_cluster = FeCrRis::new(FeCrRisParams {
+        cells: [8, 8, 8],
+        sink_planes: vec![],
+        temperature_k: 773.0,
+        k0_dpa_per_s: 0.0,
+        capacity: 8,
+        dumbbell: DumbbellParams::senninger2016_r1(),
+    })
+    .unwrap()
+    .with_dumbbell_saddle_shift(-0.30);
+    let lat = m_cluster.lattice();
+    let mut occ = vec![Species::Fe; lat.site_count()];
+    for (i, sp) in occ.iter_mut().enumerate() {
+        if (i * 23 + 7) % 5 == 0 {
+            *sp = Species::Cr;
+        }
+    }
+    let d0 = pos_site(&m_cluster, [6, 6, 6]);
+    let d1 = pos_site(&m_cluster, [7, 7, 7]);
+    let d2 = pos_site(&m_cluster, [5, 5, 7]);
+    let v0 = pos_site(&m_cluster, [14, 14, 14]);
+    for s in [d0, d1, d2, v0] {
+        occ[s] = Species::Fe;
+    }
+    let init = m_cluster
+        .state_with_defects(
+            occ,
+            &[
+                Defect::Dumbbell {
+                    site: d0,
+                    axis: 0,
+                    plus: Species::Fe,
+                    minus: Species::Cr,
+                },
+                Defect::Dumbbell {
+                    site: d1,
+                    axis: 2,
+                    plus: Species::Cr,
+                    minus: Species::Fe,
+                },
+                Defect::Dumbbell {
+                    site: d2,
+                    axis: 4,
+                    plus: Species::Fe,
+                    minus: Species::Fe,
+                },
+                Defect::Vacancy { site: v0 },
+            ],
+            11,
+        )
+        .unwrap();
+    let mut direct = Simulation::new(m_cluster.clone(), init.clone(), 909);
+    let mut inc = IncrementalSimulation::new(m_cluster.clone(), init, 909).unwrap();
+    for step in 0..150 {
+        let before = inc.state().clone();
+        let (
+            Step::Fired {
+                event: ie,
+                dt: i_dt,
+            },
+            Step::Fired {
+                event: de,
+                dt: d_dt,
+            },
+        ) = (inc.step().unwrap(), direct.step().unwrap())
+        else {
+            panic!("unexpected absorption at step {step}");
+        };
+        assert_eq!(ie, de, "cluster event mismatch at step {step}");
+        assert!(
+            (i_dt - d_dt).abs() <= 1e-13 * i_dt.max(1.0),
+            "cluster dt mismatch at step {step}"
+        );
+        assert_eq!(inc.state().cells(), direct.state().cells());
+        assert_eq!(
+            inc.state().floored_dumbbell_jumps(),
+            direct.state().floored_dumbbell_jumps()
+        );
+        assert_eq!(
+            inc.state().floored_vacancy_jumps(),
+            direct.state().floored_vacancy_jumps()
+        );
+        verify_incremental_step_parity(&m_cluster, &before, inc.state(), &ie, inc.tree(), 0.0)
+            .unwrap();
+    }
+    assert!(inc.state().floored_dumbbell_jumps() > 0);
+
+    // 2. Dense recombination above the `< 48` threshold (50 active defects: 25 V + 25 I) matches RC_OFFSETS tie-breaking.
+    let m_dense = ris_model([8, 8, 8], 650.0, 0.0, 56, &[0]);
+    let lat_d = m_dense.lattice();
+    let n_d = lat_d.site_count();
+    let occ_d: Vec<Species> = (0..n_d)
+        .map(|site| {
+            if (site * 31 + 11) % 9 == 0 {
+                Species::Cr
+            } else {
+                Species::Fe
+            }
+        })
+        .collect();
+    let mut defects_d = Vec::with_capacity(50);
+    defects_d.push(Defect::Vacancy {
+        site: pos_site(&m_dense, [4, 4, 4]),
+    });
+    for site in 0..n_d {
+        if defects_d.len() == 25 {
+            break;
+        }
+        if lat_d.position(site)[0] == 2 {
+            defects_d.push(Defect::Vacancy { site });
+        }
+    }
+    defects_d.push(Defect::Dumbbell {
+        site: pos_site(&m_dense, [8, 4, 4]),
+        axis: 0,
+        plus: Species::Fe,
+        minus: Species::Cr,
+    });
+    for site in 0..n_d {
+        if defects_d.len() == 50 {
+            break;
+        }
+        if lat_d.position(site)[0] == 14 {
+            defects_d.push(Defect::Dumbbell {
+                site,
+                axis: 0,
+                plus: Species::Fe,
+                minus: Species::Fe,
+            });
+        }
+    }
+    assert_eq!(defects_d.len(), 50);
+    let mut s_d = m_dense.state_with_defects(occ_d, &defects_d, 1).unwrap();
+    assert_eq!(s_d.defect_counts(), (25, 25));
+    let target_k = pos_site(&m_dense, [7, 3, 3]);
+    let d_jump = (0..8)
+        .find(|&j| {
+            matches!(
+                m_dense.jump_result(&s_d, 25, j),
+                Some((Defect::Dumbbell { site, .. }, _)) if site == target_k
+            )
+        })
+        .unwrap();
+    let ev_d = FeCrRisEvent::DumbbellJump {
+        rec: 25,
+        jump: d_jump,
+    };
+    let before_rates: Vec<u64> = (0..m_dense.slot_count(&s_d))
+        .map(|slot| m_dense.slot_rate(&s_d, slot).to_bits())
+        .collect();
+    m_dense.apply(&mut s_d, &ev_d).unwrap();
+    m_dense.check_invariants(&s_d).unwrap();
+    assert_eq!(s_d.recombined(), 1);
+    assert!(matches!(s_d.records()[0], Record::Empty));
+    assert!(matches!(s_d.records()[25], Record::Empty));
+    let mut affected = Vec::new();
+    m_dense.affected_slots(&s_d, &ev_d, &mut affected);
+    for (slot, &b) in before_rates.iter().enumerate() {
+        let a = m_dense.slot_rate(&s_d, slot).to_bits();
+        if b != a {
+            assert!(affected.contains(&slot), "missing slot {slot}");
         }
     }
 }

@@ -12,7 +12,8 @@ use okrates_core::{SampleGrid, Simulation, StreamRole};
 use okrates_models::bcc::BccLattice;
 use okrates_models::fecr::{FeCrModel, PairEnergetics};
 use okrates_models::fecr_diffusion::{
-    ReplicaEstimate, estimate, mean_se, ols_slope, origin_slope, run_composition, sample_fecr_run,
+    ReplicaEstimate, ReplicaRun, estimate, mean_se, ols_slope, origin_slope, run_composition,
+    sample_fecr_run,
 };
 use okrates_models::vacancy::BOLTZMANN_EV_PER_K;
 
@@ -58,14 +59,20 @@ fn check_anneal_allocation(sweeps: u64) {
     }
 }
 
+fn check_replica_allocation<T>(runs: usize) {
+    if Vec::<T>::new().try_reserve_exact(runs).is_err() {
+        eprintln!("error: cannot allocate ensemble results for {runs} replicas");
+        std::process::exit(1);
+    }
+}
+
 fn report(name: &str, values: &[f64]) {
     let (mean, se) = mean_se(values);
     println!("{name} = {mean:.12e}");
     println!("{name}_se = {se:.12e}");
 }
 
-fn correlation_factor() {
-    let runs = env_usize("RUNS_F", 500);
+fn correlation_factor(runs: usize) {
     let seed_base = 20261120_u64;
     let (n_sites, n_atoms, n_cr, k_count, t_end) = (432.0, 431.0, 215, 20, 2500.0);
     let energetics = PairEnergetics::new([[0.0; 3]; 3], 0.0, 0.0).expect("valid energetics");
@@ -113,8 +120,7 @@ fn correlation_factor() {
     println!("total_fired_steps = {total_fired}");
 }
 
-fn illustrative(anneal_sweeps: u64) {
-    let runs = env_usize("RUNS", 500);
+fn illustrative(runs: usize, anneal_sweeps: u64) {
     let seed_base = 20261121_u64;
     let (nu, temperature, k_count) = (1e13, 800.0, 10);
     let n_sites = 432.0;
@@ -197,10 +203,20 @@ fn illustrative(anneal_sweeps: u64) {
     }
 }
 
+const USAGE: &str = "usage: fecr_diffusion (env: RUNS_F, RUNS, ANNEAL_SWEEPS)";
+
 fn main() {
+    if env::args_os().len() > 1 {
+        eprintln!("{USAGE}");
+        std::process::exit(2);
+    }
+    let runs_f = env_usize("RUNS_F", 500);
+    let runs = env_usize("RUNS", 500);
     let anneal_sweeps = env_anneal_sweeps();
     check_anneal_allocation(anneal_sweeps);
-    correlation_factor();
-    illustrative(anneal_sweeps);
+    check_replica_allocation::<(f64, f64, u64)>(runs_f);
+    check_replica_allocation::<ReplicaRun>(runs);
+    correlation_factor(runs_f);
+    illustrative(runs, anneal_sweeps);
     eprintln!("threads = {}", thread_count());
 }

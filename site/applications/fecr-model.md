@@ -18,22 +18,26 @@ neighbours ($z_1 = 8$, $z_2 = 6$),
 
 ```{math}
 :label: eq-pair-energy
-G = \sum_{\text{pairs } ij,\, n=1,2} g_{ij}^{(n)} - T S_\text{conf},
-\qquad g_{ij}^{(n)} = h_{ij}^{(n)} - T s_{ij}^{(n)},
-\qquad g_{ij}^{(2)} = g_{ij}^{(1)}/2 ,
+\begin{aligned}
+G &= \sum_{\text{pairs } ij,\, n=1,2} g_{ij}^{(n)} - T S_\text{conf}, \\
+g_{ij}^{(n)} &= h_{ij}^{(n)} - T s_{ij}^{(n)}, \qquad g_{ij}^{(2)} = g_{ij}^{(1)}/2 ,
+\end{aligned}
 ```
 
 {cite:p}`martinez2012` (Sec. II A and Table I). The pure-metal terms are
 fitted to cohesive energies and specific heats, so they depend on
 temperature. The Fe–Cr interaction depends on the local Cr concentration
-$x$ around the pair, through the mixing energy of
-{cite:t}`levesque2011`,
+$x$ around the pair and on the mixing temperature $\Theta$, through the
+mixing energy of {cite:t}`levesque2011`,
 
 ```{math}
 :label: eq-omega
-h_\text{FeCr}^{(1)}(x) = \tfrac12\bigl(h_\text{FeFe}^{(1)} + h_\text{CrCr}^{(1)}\bigr) - \frac{\Omega(x)}{11},
-\qquad
-\Omega(x) = (x - 0.070)(-2.288x^2 + 4.439x - 2.480)\ \text{eV},
+\begin{aligned}
+h_\text{FeCr}^{(1)}(x) &= \tfrac12\bigl(h_\text{FeFe}^{(1)} + h_\text{CrCr}^{(1)}\bigr) - \frac{\Omega(x)}{11}, \\
+s_\text{FeCr}^{(1)}(x) &= \tfrac12\bigl(s_\text{FeFe}^{(1)} + s_\text{CrCr}^{(1)}\bigr) - \frac{\Omega(x)}{11\Theta}, \\
+g_\text{FeCr}^{(1)}(x, T) &= \tfrac12\bigl(g_\text{FeFe}^{(1)} + g_\text{CrCr}^{(1)}\bigr) - \frac{1 - T/\Theta}{11}\,\Omega(x), \\
+\Omega(x) &= (x - 0.070)(-2.288x^2 + 4.439x - 2.480)\ \text{eV},
+\end{aligned}
 ```
 
 which makes the mixing energy negative below about 10 % Cr and gives the
@@ -59,6 +63,7 @@ so that the model reproduces four DFT barriers in the dilute limits.
 | Parameter | Value | Source |
 |---|---|---|
 | Cohesive energy $H_0$ | Fe −4.28 eV, Cr −4.10 eV | {cite:t}`martinez2012`, Table I |
+| Specific heat $c_P(T)$ | Fe: $\Theta_E = 310$ K, $6.64 \times 10^{-4}\ k_B\text{ K}^{-1}$; Cr: $\Theta_E = 360$ K, $5.0 \times 10^{-4}\ k_B\text{ K}^{-1}$ | Table I |
 | Vacancy formation enthalpy $\Delta H_f^V$ | Fe 2.18 eV, Cr 2.33 eV | Table I |
 | Vacancy formation entropy $\Delta S_f^V$ | 4.1 $k_B$ (Fe; same value used for Cr) | Table I |
 | Migration enthalpies fitted ($\Delta H_0$, $\Delta H_2$) | Fe: 0.69, 0.57 eV; Cr: 0.78, 0.70 eV | Table I |
@@ -67,8 +72,9 @@ so that the model reproduces four DFT barriers in the dilute limits.
 | Mixing temperature $\Theta$ | 1480 K | Table I |
 | $\Omega(x)$ | {eq}`eq-omega` | Table I, from {cite:t}`levesque2011` |
 
-The parameter set is stored in okrates as JSON and loaded by
-`Martinez2012`. Under the readings below it reproduces 19 of the 20
+`Martinez2012` compiles these constants in `fecr_martinez::params`,
+checked against `tests/data/fecr-martinez2012.json` by
+`constants_match_json`. Under the readings below it reproduces 19 of the 20
 migration barriers of Table II of the paper to within 0.005 eV; the
 remaining one, H5 in Cr, differs by 0.0052 eV.
 
@@ -89,7 +95,7 @@ Table 2 of the paper.
 | Formation enthalpy, ⟨110⟩ and ⟨111⟩ dumbbell in Fe (DFT) | 3.96 eV, 4.74 eV | {cite:t}`senninger2016`, p. 4 |
 | Migration energy, Fe–Fe dumbbell in pure Fe (DFT) | 0.34 eV | p. 5 |
 | Migration energy, mixed Fe–Cr dumbbell (DFT) | 0.23 eV | p. 5 |
-| Migration energy, Cr–Cr dumbbell (DFT) | about −0.05 eV | p. 5 |
+| Migration energy, Cr–Cr dumbbell (DFT) | about 0.05 eV | p. 5 |
 | Arrhenius fit of $D_I$: $H_I^\text{mig}$ at 0.25, 5, 10, 15 % Cr | 0.34, 0.29, 0.27, 0.25 eV | p. 6 |
 
 ## Radiation and the sink

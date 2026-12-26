@@ -32,7 +32,9 @@ use okrates_core::{Checkpointable, IncrementalModel, KmcRng, Model, ReversibleMo
 use rand_chacha::ChaCha12Rng;
 use rand_chacha::rand_core::{Rng, SeedableRng};
 
-use crate::bcc::{BccLattice, DISPLACEMENTS, LatticeError, SECOND_DISPLACEMENTS};
+use crate::bcc::{
+    BccLattice, DISPLACEMENTS, LatticeError, SADDLE_SITE_INDICES, SECOND_DISPLACEMENTS,
+};
 use crate::fecr::{Energetics, FeCrError, Species};
 use crate::fecr_martinez::{BarrierFloorPolicy, Martinez2012};
 use crate::vacancy::BOLTZMANN_EV_PER_K;
@@ -68,18 +70,6 @@ const NO_RECORD: u32 = u32::MAX;
 #[inline]
 const fn dot(a: [i64; 3], b: [i64; 3]) -> i64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-const fn contains_offset(list: &[[i64; 3]], target: [i64; 3]) -> bool {
-    let mut i = 0;
-    while i < list.len() {
-        let item = list[i];
-        if item[0] == target[0] && item[1] == target[1] && item[2] == target[2] {
-            return true;
-        }
-        i += 1;
-    }
-    false
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -203,57 +193,6 @@ const fn build_dumbbell_site_types() -> [[[u8; 8]; 3]; 6] {
 
 /// Precomputed 1NN site type `t` (`0=C/CFe`, `1=T`, `2=CCr`) for `[axis][kind][dir]`.
 const DUMBBELL_SITE_TYPES: [[[u8; 8]; 3]; 6] = build_dumbbell_site_types();
-
-const fn build_saddle_site_indices() -> [([u8; 3], [u8; 3]); 8] {
-    let mut table = [([0_u8; 3], [0_u8; 3]); 8];
-    let mut dir = 0;
-    while dir < 8 {
-        let d = DISPLACEMENTS[dir];
-        let mut nb = [0_u8; 3];
-        let mut n_nb = 0;
-        let mut i = 0;
-        while i < DISPLACEMENTS.len() {
-            let u = DISPLACEMENTS[i];
-            let diff = [u[0] - d[0], u[1] - d[1], u[2] - d[2]];
-            if contains_offset(&SECOND_DISPLACEMENTS, diff) {
-                if n_nb >= 3 {
-                    panic!("each 1NN jump has 3 1NN-of-a saddle sites");
-                }
-                nb[n_nb] = i as u8;
-                n_nb += 1;
-            }
-            i += 1;
-        }
-        if n_nb != 3 {
-            panic!("each 1NN jump has 3 1NN-of-a saddle sites");
-        }
-
-        let mut sn = [0_u8; 3];
-        let mut n_sn = 0;
-        let mut j = 0;
-        while j < SECOND_DISPLACEMENTS.len() {
-            let s = SECOND_DISPLACEMENTS[j];
-            let diff = [s[0] - d[0], s[1] - d[1], s[2] - d[2]];
-            if contains_offset(&DISPLACEMENTS, diff) {
-                if n_sn >= 3 {
-                    panic!("each 1NN jump has 3 2NN-of-a saddle sites");
-                }
-                sn[n_sn] = j as u8;
-                n_sn += 1;
-            }
-            j += 1;
-        }
-        if n_sn != 3 {
-            panic!("each 1NN jump has 3 2NN-of-a saddle sites");
-        }
-        table[dir] = (nb, sn);
-        dir += 1;
-    }
-    table
-}
-
-/// For jump direction `dir` (`a -> b`), the 3 `1NN(a) ∩ 2NN(b)` and 3 `2NN(a) ∩ 1NN(b)` indices.
-const SADDLE_SITE_INDICES: [([u8; 3], [u8; 3]); 8] = build_saddle_site_indices();
 
 /// Parameters of the dumbbell energetics, in eV (and s⁻¹, k_B for the rates).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -568,9 +507,10 @@ struct DumbbellBranchCache {
     version: u64,
     rec: usize,
     branch: u8,
+    after_k_len: u8,
     raw: f64,
-    bond_de: f64,
-    term_before_o: f64,
+    de_before_k: f64,
+    after_k_diffs: [f64; 15],
 }
 
 impl DumbbellBranchCache {
@@ -580,30 +520,10 @@ impl DumbbellBranchCache {
             version: 0,
             rec: 0,
             branch: 0,
+            after_k_len: 0,
             raw: 0.0,
-            bond_de: 0.0,
-            term_before_o: 0.0,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug)]
-struct RecordFloorCache {
-    model_uid: u64,
-    version: u64,
-    rec: usize,
-    valid_mask: u8,
-    floored_mask: u8,
-}
-
-impl RecordFloorCache {
-    const fn empty() -> Self {
-        Self {
-            model_uid: 0,
-            version: 0,
-            rec: 0,
-            valid_mask: 0,
-            floored_mask: 0,
+            de_before_k: 0.0,
+            after_k_diffs: [0.0; 15],
         }
     }
 }
@@ -634,9 +554,13 @@ pub struct FeCrRisState {
     peak_defects: u64,
     last_changed: Vec<usize>,
     last_records: Vec<usize>,
+    last_affected: Vec<usize>,
+    last_affected_valid: bool,
     version: u64,
     branch_cache: StdCell<DumbbellBranchCache>,
-    floor_cache: StdCell<RecordFloorCache>,
+    floor_model_uid: StdCell<u64>,
+    floor_valid: Vec<StdCell<u8>>,
+    floor_floored: Vec<StdCell<u8>>,
 }
 
 impl FeCrRisState {
@@ -1419,6 +1343,17 @@ impl FeCrRis {
         let (live_vacancies, live_dumbbells) = live_counts(&records);
         let (cr_n, active_records, active_pos) =
             FeCrRisState::derive_tables(&self.lattice, &cells, &records)?;
+        let cap = records.len();
+        let mut floor_valid = Vec::new();
+        floor_valid
+            .try_reserve_exact(cap)
+            .map_err(|_| FeCrRisError::Parameter("state allocation exceeds memory limit"))?;
+        floor_valid.resize_with(cap, || StdCell::new(0));
+        let mut floor_floored = Vec::new();
+        floor_floored
+            .try_reserve_exact(cap)
+            .map_err(|_| FeCrRisError::Parameter("state allocation exceeds memory limit"))?;
+        floor_floored.resize_with(cap, || StdCell::new(0));
         let mut state = FeCrRisState {
             cells,
             records,
@@ -1441,9 +1376,13 @@ impl FeCrRis {
             peak_defects: 0,
             last_changed: Vec::new(),
             last_records: Vec::new(),
+            last_affected: Vec::new(),
+            last_affected_valid: false,
             version: 1,
             branch_cache: StdCell::new(DumbbellBranchCache::empty()),
-            floor_cache: StdCell::new(RecordFloorCache::empty()),
+            floor_model_uid: StdCell::new(0),
+            floor_valid,
+            floor_floored,
         };
         state.peak_defects = state.open_records();
         Ok(state)
@@ -1451,18 +1390,39 @@ impl FeCrRis {
 
     /// A reproducible state of Fe with `cr_count` Cr atoms on shuffled sites and no defects.
     ///
-    /// `seed` drives the shuffle; `run_seed` seeds the creation stream.
+    /// `seed` drives the shuffle through `KmcRng::from_seed(seed)`, the stream
+    /// `IncrementalSimulation::new(.., seed)` uses for dynamics; `run_seed` seeds the creation
+    /// stream. Kept unchanged so recorded seeds stay reproducible; new code should use
+    /// [`Self::random_state_with_rng`].
+    #[deprecated(
+        note = "draws from stream 0 of `seed`, the stream `Simulation::new(.., seed)` uses; pass \
+            `KmcRng::for_replica(seed, 0, StreamRole::InitialState)` to `random_state_with_rng` instead"
+    )]
     pub fn random_state(
         &self,
         cr_count: usize,
         seed: u64,
         run_seed: u64,
     ) -> Result<FeCrRisState, FeCrRisError> {
+        self.random_state_with_rng(cr_count, &mut KmcRng::from_seed(seed), run_seed)
+    }
+
+    /// A state of Fe with `cr_count` Cr atoms shuffled by `rng` and no defects.
+    ///
+    /// `run_seed` seeds the Frenkel-pair creation stream (ChaCha12 stream 1 of `run_seed`).
+    /// Give `rng` a stream of its own, such as
+    /// `KmcRng::for_replica(seed, replica, StreamRole::InitialState)`, so placement shares no
+    /// draws with the engine.
+    pub fn random_state_with_rng(
+        &self,
+        cr_count: usize,
+        rng: &mut KmcRng,
+        run_seed: u64,
+    ) -> Result<FeCrRisState, FeCrRisError> {
         let n = self.lattice.site_count();
         if cr_count > n {
             return Err(FeCrRisError::TooManyAtoms);
         }
-        let mut rng = KmcRng::from_seed(seed);
         let mut order: Vec<usize> = (0..n).collect();
         for i in 0..cr_count {
             let j = i + ((rng.open01() * (n - i) as f64) as usize).min(n - i - 1);
@@ -1601,6 +1561,11 @@ impl FeCrRis {
         if s.creation_attempts < s.created {
             return Err(FeCrRisError::Inconsistent(
                 "creation_attempts is less than created",
+            ));
+        }
+        if s.peak_defects < s.open_records() {
+            return Err(FeCrRisError::Inconsistent(
+                "peak_defects is less than active defects",
             ));
         }
         let (mut v_count, mut d_count) = (0_usize, 0_usize);
@@ -2013,18 +1978,17 @@ impl FeCrRis {
         sum
     }
 
-    /// Computes `(raw_barrier, energy_change)` for `mv`, hitting the single-dumbbell branch cache when valid.
+    /// Computes `(raw_barrier, energy_change)` for `mv`, hitting the dumbbell branch cache across jump pairs `2b / 2b+1`.
     fn raw_and_change(&self, s: &FeCrRisState, rec: usize, jump: usize, mv: &Move) -> (f64, f64) {
         let [(c0, o0), (c1, o1)] = mv.final_overrides();
         if let Move::Dumbbell {
-            o,
             k,
             axis,
             plus,
             minus,
             ..
         } = *mv
-            && s.live_dumbbells == 1
+            && s.live_dumbbells >= 1
         {
             let branch = (jump / 2) as u8;
             let cache = s.branch_cache.get();
@@ -2038,54 +2002,66 @@ impl FeCrRis {
                     state: s,
                     overrides: &ov,
                 };
-                let term_after_k = self.dumbbell_term(&after, k, axis, plus, minus);
-                let de = if o < k {
-                    (cache.bond_de + (0.0 - cache.term_before_o)) + (term_after_k - 0.0)
-                } else {
-                    (cache.bond_de + (term_after_k - 0.0)) + (0.0 - cache.term_before_o)
-                };
+                let mut de = cache.de_before_k + self.dumbbell_term(&after, k, axis, plus, minus);
+                for &diff in &cache.after_k_diffs[..usize::from(cache.after_k_len)] {
+                    de += diff;
+                }
                 return (cache.raw, de);
             }
-            let (mut raw, bond_de) = self.bond_raw_and_change(s, mv);
-            let before = View {
-                state: s,
-                overrides: &[],
-            };
-            let term_before_o = match before.get(o) {
-                Content::Dumbbell { axis, plus, minus } => {
-                    self.dumbbell_term(&before, o, axis, plus, minus)
-                }
-                _ => unreachable!("active dumbbell record missing dumbbell content"),
-            };
-            raw += 0.0 - term_before_o;
-            raw = self.add_saddle_interactions(s, mv, raw);
-            s.branch_cache.set(DumbbellBranchCache {
-                model_uid: self.model_uid,
-                version: s.version,
-                rec,
-                branch,
-                raw,
-                bond_de,
-                term_before_o,
-            });
-            let ov = mv.final_overrides();
-            let after = View {
-                state: s,
-                overrides: &ov,
-            };
-            let term_after_k = self.dumbbell_term(&after, k, axis, plus, minus);
-            let de = if o < k {
-                (bond_de + (0.0 - term_before_o)) + (term_after_k - 0.0)
-            } else {
-                (bond_de + (term_after_k - 0.0)) + (0.0 - term_before_o)
-            };
-            return (raw, de);
         }
 
         let (mut raw, mut de) = self.bond_raw_and_change(s, mv);
-        let has_override_dumbbell =
-            matches!(o0, Content::Dumbbell { .. }) || matches!(o1, Content::Dumbbell { .. });
-        if s.live_dumbbells > 0 || has_override_dumbbell {
+        let is_single_db_jump = matches!(*mv, Move::Dumbbell { .. }) && s.live_dumbbells == 1;
+        let c0_has_db = s.cells[c0] == Cell::Dumbbell || matches!(o0, Content::Dumbbell { .. });
+        let c1_has_db = s.cells[c1] == Cell::Dumbbell || matches!(o1, Content::Dumbbell { .. });
+        let mut holders = [0_usize; 18];
+        let mut h_len = 0_usize;
+        if is_single_db_jump {
+            if c0 < c1 {
+                holders[0] = c0;
+                holders[1] = c1;
+            } else {
+                holders[0] = c1;
+                holders[1] = c0;
+            }
+            h_len = 2;
+        } else if s.live_dumbbells > 0 || c0_has_db || c1_has_db {
+            if c0_has_db {
+                holders[h_len] = c0;
+                h_len += 1;
+            }
+            for &nb in self.lattice.neighbors(c0) {
+                if nb != c1 && s.cells[nb] == Cell::Dumbbell {
+                    holders[h_len] = nb;
+                    h_len += 1;
+                }
+            }
+            if c1_has_db {
+                holders[h_len] = c1;
+                h_len += 1;
+            }
+            for &nb in self.lattice.neighbors(c1) {
+                if nb != c0 && s.cells[nb] == Cell::Dumbbell {
+                    holders[h_len] = nb;
+                    h_len += 1;
+                }
+            }
+        }
+
+        if let Move::Dumbbell { k, .. } = *mv
+            && s.live_dumbbells >= 1
+        {
+            if !is_single_db_jump {
+                for i in 1..h_len {
+                    let x = holders[i];
+                    let mut j = i;
+                    while j > 0 && holders[j - 1] > x {
+                        holders[j] = holders[j - 1];
+                        j -= 1;
+                    }
+                    holders[j] = x;
+                }
+            }
             let before = View {
                 state: s,
                 overrides: &[],
@@ -2100,12 +2076,54 @@ impl FeCrRis {
                 state: s,
                 overrides: &final_ov,
             };
-            let mut holders = [0_usize; 18];
-            holders[0] = c0;
-            holders[1..9].copy_from_slice(self.lattice.neighbors(c0));
-            holders[9] = c1;
-            holders[10..18].copy_from_slice(self.lattice.neighbors(c1));
-            for i in 1..18 {
+            let term = |view: &View, x: usize| match view.get(x) {
+                Content::Dumbbell { axis, plus, minus } => {
+                    self.dumbbell_term(view, x, axis, plus, minus)
+                }
+                _ => 0.0,
+            };
+            let mut de_before_k = 0.0;
+            let mut seen_k = false;
+            let mut after_k_diffs = [0.0; 15];
+            let mut after_k_len = 0_usize;
+            let mut prev = usize::MAX;
+            for &x in &holders[..h_len] {
+                if x == prev {
+                    continue;
+                }
+                prev = x;
+                if x == k {
+                    de_before_k = de;
+                    seen_k = true;
+                    de += term(&after_chg, k);
+                } else {
+                    let tb = term(&before, x);
+                    raw += term(&after_raw, x) - tb;
+                    let diff = term(&after_chg, x) - tb;
+                    de += diff;
+                    if seen_k {
+                        after_k_diffs[after_k_len] = diff;
+                        after_k_len += 1;
+                    }
+                }
+            }
+            debug_assert!(seen_k);
+            raw = self.add_saddle_interactions(s, mv, raw);
+            s.branch_cache.set(DumbbellBranchCache {
+                model_uid: self.model_uid,
+                version: s.version,
+                rec,
+                branch: (jump / 2) as u8,
+                after_k_len: after_k_len as u8,
+                raw,
+                de_before_k,
+                after_k_diffs,
+            });
+            return (raw, de);
+        }
+
+        if h_len > 0 {
+            for i in 1..h_len {
                 let x = holders[i];
                 let mut j = i;
                 while j > 0 && holders[j - 1] > x {
@@ -2114,24 +2132,35 @@ impl FeCrRis {
                 }
                 holders[j] = x;
             }
+            let before = View {
+                state: s,
+                overrides: &[],
+            };
+            let saddle_ov = mv.saddle_overrides();
+            let after_raw = View {
+                state: s,
+                overrides: &saddle_ov,
+            };
+            let final_ov = mv.final_overrides();
+            let after_chg = View {
+                state: s,
+                overrides: &final_ov,
+            };
+            let term = |view: &View, x: usize| match view.get(x) {
+                Content::Dumbbell { axis, plus, minus } => {
+                    self.dumbbell_term(view, x, axis, plus, minus)
+                }
+                _ => 0.0,
+            };
             let mut prev = usize::MAX;
-            for &x in &holders {
+            for &x in &holders[..h_len] {
                 if x == prev {
                     continue;
                 }
                 prev = x;
-                if x != c0 && x != c1 && s.cells[x] != Cell::Dumbbell {
-                    continue;
-                }
-                let term = |view: &View| match view.get(x) {
-                    Content::Dumbbell { axis, plus, minus } => {
-                        self.dumbbell_term(view, x, axis, plus, minus)
-                    }
-                    _ => 0.0,
-                };
-                let tb = term(&before);
-                raw += term(&after_raw) - tb;
-                de += term(&after_chg) - tb;
+                let tb = term(&before, x);
+                raw += term(&after_raw, x) - tb;
+                de += term(&after_chg, x) - tb;
             }
         }
         raw = self.add_saddle_interactions(s, mv, raw);
@@ -2290,24 +2319,20 @@ impl FeCrRis {
         if floored {
             self.floor_evaluations.fetch_add(1, Ordering::Relaxed);
         }
-        let mut fc = s.floor_cache.get();
-        if fc.model_uid != self.model_uid || fc.version != s.version || fc.rec != rec {
-            fc = RecordFloorCache {
-                model_uid: self.model_uid,
-                version: s.version,
-                rec,
-                valid_mask: 0,
-                floored_mask: 0,
-            };
+        if s.floor_model_uid.get() != self.model_uid {
+            for v in &s.floor_valid {
+                v.set(0);
+            }
+            s.floor_model_uid.set(self.model_uid);
         }
         let bit = 1_u8 << jump;
-        fc.valid_mask |= bit;
-        if floored {
-            fc.floored_mask |= bit;
+        s.floor_valid[rec].set(s.floor_valid[rec].get() | bit);
+        let prev_fl = s.floor_floored[rec].get();
+        s.floor_floored[rec].set(if floored {
+            prev_fl | bit
         } else {
-            fc.floored_mask &= !bit;
-        }
-        s.floor_cache.set(fc);
+            prev_fl & !bit
+        });
 
         let barrier = if floored {
             match self.floor_policy {
@@ -2318,20 +2343,22 @@ impl FeCrRis {
         } else {
             raw
         };
-        let boltzmann = if self.kt == 0.0 {
-            f64::from(u8::from(barrier <= 0.0))
-        } else {
-            (-barrier / self.kt).exp()
+        let prefactor = match mv {
+            Move::Dumbbell { .. } => 0.5 * self.dumbbell_prefactor,
+            Move::Vacancy { atom, .. } => self
+                .energetics
+                .attempt_frequency(atom)
+                .expect("Fe and Cr have attempt frequencies"),
         };
-        match mv {
-            Move::Dumbbell { .. } => 0.5 * self.dumbbell_prefactor * boltzmann,
-            Move::Vacancy { atom, .. } => {
-                let nu = self
-                    .energetics
-                    .attempt_frequency(atom)
-                    .expect("Fe and Cr have attempt frequencies");
-                nu * boltzmann
-            }
+        if self.kt == 0.0 {
+            return prefactor * f64::from(u8::from(barrier <= 0.0));
+        }
+        let exponent = -barrier / self.kt;
+        let boltzmann = exponent.exp();
+        if boltzmann >= f64::MIN_POSITIVE {
+            prefactor * boltzmann
+        } else {
+            (prefactor.ln() + exponent).exp()
         }
     }
 }
@@ -2500,7 +2527,7 @@ impl FeCrRis {
         let [lx, ly, lz] = self.lattice.cells();
         let m = [2 * lx as i64, 2 * ly as i64, 2 * lz as i64];
         let mut best: Option<(i64, usize, [i64; 3])> = None;
-        if s.active_records.len() < 16 {
+        if s.active_records.len() < 48 {
             for &r in &s.active_records {
                 let other_site = match (s.records[r], is_dumbbell) {
                     (Record::Vacancy { site: vs }, true) => vs,
@@ -2719,18 +2746,14 @@ impl FeCrRis {
         let Some(mv) = self.jump_move(s, rec, jump) else {
             return Err(bad);
         };
-        let fc = s.floor_cache.get();
         let bit = 1_u8 << jump;
-        let floored = if fc.model_uid == self.model_uid
-            && fc.version == s.version
-            && fc.rec == rec
-            && (fc.valid_mask & bit) != 0
-        {
-            (fc.floored_mask & bit) != 0
-        } else {
-            let (raw, de) = self.raw_and_change(s, rec, jump, &mv);
-            raw < de.max(0.0)
-        };
+        let floored =
+            if s.floor_model_uid.get() == self.model_uid && (s.floor_valid[rec].get() & bit) != 0 {
+                (s.floor_floored[rec].get() & bit) != 0
+            } else {
+                let (raw, de) = self.raw_and_change(s, rec, jump, &mv);
+                raw < de.max(0.0)
+            };
         let (a, b) = mv.ends();
         if let Some(u) = undo.as_deref_mut() {
             u.save_site(s, a);
@@ -2809,6 +2832,80 @@ impl FeCrRis {
         Ok(())
     }
 
+    fn collect_affected_records(&self, state: &FeCrRisState, out: &mut Vec<usize>) {
+        out.clear();
+        if state.active_records.len() <= 1
+            && (state.active_records.is_empty()
+                || state.last_records.contains(&state.active_records[0]))
+        {
+            out.extend_from_slice(&state.last_records);
+            out.sort_unstable();
+            out.dedup();
+            return;
+        }
+        let [lx, ly, lz] = self.lattice.cells();
+        let m = [2 * lx as i64, 2 * ly as i64, 2 * lz as i64];
+        if state.active_records.len() < 128 && state.last_changed.len() <= 16 {
+            // At most 6 last records plus 127 active ones: a stack buffer suffices.
+            let mut records = [0_usize; 134];
+            let mut len = state.last_records.len();
+            records[..len].copy_from_slice(&state.last_records);
+            if !state.active_records.is_empty() {
+                let mut changed_pos = [[0_i64; 3]; 16];
+                let n_changed = state.last_changed.len();
+                for (i, &c) in state.last_changed.iter().enumerate() {
+                    changed_pos[i] = self.lattice.position(c);
+                }
+                for &r in &state.active_records {
+                    if records[..len].contains(&r) {
+                        continue;
+                    }
+                    let r_site = match state.records[r] {
+                        Record::Vacancy { site } | Record::Dumbbell { site, .. } => site,
+                        Record::Empty => continue,
+                    };
+                    let rp = self.lattice.position(r_site);
+                    if changed_pos[..n_changed]
+                        .iter()
+                        .any(|&cp| is_in_influence(cp, rp, m))
+                    {
+                        records[len] = r;
+                        len += 1;
+                    }
+                }
+            }
+            records[..len].sort_unstable();
+            let mut prev = None;
+            for &r in &records[..len] {
+                if prev != Some(r) {
+                    out.push(r);
+                    prev = Some(r);
+                }
+            }
+            return;
+        }
+        out.extend_from_slice(&state.last_records);
+        if !state.active_records.is_empty() {
+            for &c in &state.last_changed {
+                let p = self.lattice.position(c);
+                for o in INFLUENCE_OFFSETS.iter() {
+                    // Offsets are at most 7 in each component and cells are at least 6, so a
+                    // single wrap suffices. The offsets keep the sublattice parity.
+                    let site = self.wrapped_site_at([
+                        wrap_coord(p[0] - o[0], m[0]),
+                        wrap_coord(p[1] - o[1], m[1]),
+                        wrap_coord(p[2] - o[2], m[2]),
+                    ]);
+                    if let Some(r) = state.record_at(site) {
+                        out.push(r);
+                    }
+                }
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+    }
+
     fn apply_inner(
         &self,
         state: &mut FeCrRisState,
@@ -2821,6 +2918,15 @@ impl FeCrRis {
             FeCrRisEvent::Create => self.create(state, undo)?,
         }
         state.peak_defects = state.peak_defects.max(state.open_records());
+        let mut affected = std::mem::take(&mut state.last_affected);
+        self.collect_affected_records(state, &mut affected);
+        if state.floor_model_uid.get() != 0 {
+            for &r in &affected {
+                state.floor_valid[r].set(0);
+            }
+        }
+        state.last_affected = affected;
+        state.last_affected_valid = true;
         state.bump_version();
         Ok(())
     }
@@ -2855,6 +2961,7 @@ impl Model for FeCrRis {
         // direct transitions; `ReversibleModel::undo` restores them on incremental rollback.
         state.last_changed.clear();
         state.last_records.clear();
+        state.last_affected_valid = false;
         self.apply_inner(state, event, None)
     }
 }
@@ -2925,6 +3032,9 @@ impl ReversibleModel for FeCrRis {
         state
             .last_records
             .extend_from_slice(&undo.last_records[..undo.last_records_len as usize]);
+        state.last_affected.clear();
+        state.last_affected_valid = false;
+        state.floor_model_uid.set(0);
         state.bump_version();
     }
 }
@@ -3065,52 +3175,14 @@ impl IncrementalModel for FeCrRis {
     }
 
     fn affected_slots(&self, state: &Self::State, _event: &Self::Event, out: &mut Vec<usize>) {
-        let mut records: Vec<usize> = state.last_records.clone();
-        if !state.active_records.is_empty() {
-            let [lx, ly, lz] = self.lattice.cells();
-            let m = [2 * lx as i64, 2 * ly as i64, 2 * lz as i64];
-            if state.active_records.len() < 128 && state.last_changed.len() <= 16 {
-                let mut changed_pos = [[0_i64; 3]; 16];
-                let n_changed = state.last_changed.len();
-                for (i, &c) in state.last_changed.iter().enumerate() {
-                    changed_pos[i] = self.lattice.position(c);
-                }
-                for &r in &state.active_records {
-                    if records.contains(&r) {
-                        continue;
-                    }
-                    let r_site = match state.records[r] {
-                        Record::Vacancy { site } | Record::Dumbbell { site, .. } => site,
-                        Record::Empty => continue,
-                    };
-                    let rp = self.lattice.position(r_site);
-                    if changed_pos[..n_changed]
-                        .iter()
-                        .any(|&cp| is_in_influence(cp, rp, m))
-                    {
-                        records.push(r);
-                    }
-                }
-            } else {
-                for &c in &state.last_changed {
-                    let p = self.lattice.position(c);
-                    for o in INFLUENCE_OFFSETS.iter() {
-                        // Offsets are at most 7 in each component and cells are at least 6, so a
-                        // single wrap suffices. The offsets keep the sublattice parity.
-                        let site = self.wrapped_site_at([
-                            wrap_coord(p[0] - o[0], m[0]),
-                            wrap_coord(p[1] - o[1], m[1]),
-                            wrap_coord(p[2] - o[2], m[2]),
-                        ]);
-                        if let Some(r) = state.record_at(site) {
-                            records.push(r);
-                        }
-                    }
-                }
+        if state.last_affected_valid {
+            for &r in &state.last_affected {
+                out.extend(8 * r..8 * r + 8);
             }
+            return;
         }
-        records.sort_unstable();
-        records.dedup();
+        let mut records = Vec::new();
+        self.collect_affected_records(state, &mut records);
         for r in records {
             out.extend(8 * r..8 * r + 8);
         }
@@ -3349,6 +3421,16 @@ impl FeCrRis {
         let (cr_n, active_records, active_pos) =
             FeCrRisState::derive_tables(&self.lattice, &cells, &records)
                 .map_err(|e| e.to_string())?;
+        let mut floor_valid = Vec::new();
+        floor_valid
+            .try_reserve_exact(p)
+            .map_err(|_| "state allocation exceeds memory limit".to_string())?;
+        floor_valid.resize_with(p, || StdCell::new(0));
+        let mut floor_floored = Vec::new();
+        floor_floored
+            .try_reserve_exact(p)
+            .map_err(|_| "state allocation exceeds memory limit".to_string())?;
+        floor_floored.resize_with(p, || StdCell::new(0));
         let state = FeCrRisState {
             cells,
             records,
@@ -3371,9 +3453,13 @@ impl FeCrRis {
             peak_defects,
             last_changed: Vec::new(),
             last_records: Vec::new(),
+            last_affected: Vec::new(),
+            last_affected_valid: false,
             version: 1,
             branch_cache: StdCell::new(DumbbellBranchCache::empty()),
-            floor_cache: StdCell::new(RecordFloorCache::empty()),
+            floor_model_uid: StdCell::new(0),
+            floor_valid,
+            floor_floored,
         };
         self.check_invariants(&state).map_err(|e| e.to_string())?;
         Ok(state)
@@ -3381,6 +3467,7 @@ impl FeCrRis {
 }
 
 #[cfg(test)]
+#[allow(deprecated)] // Pinned seeds use the seed-only helpers.
 mod tests {
     use super::{
         AXES, BccLattice, Checkpointable, DISPLACEMENTS, DUMBBELL_JUMPS, DUMBBELL_SITE_TYPES,
@@ -3773,5 +3860,169 @@ mod tests {
             s_cold.floored_dumbbell_jumps()
         );
         assert_eq!(s_f.floored_dumbbell_jumps(), 1);
+
+        // 3-dumbbell 1NN cluster (with site indices spanning o < k and o > k) + multi-record
+        // floor invalidation and undo parity: universal DumbbellBranchCache and per-record
+        // floor_valid/floor_floored must match fresh cold states bit-for-bit across all queries.
+        let m_cluster = FeCrRis::new(FeCrRisParams {
+            cells: [8, 8, 8],
+            sink_planes: vec![],
+            temperature_k: 773.0,
+            k0_dpa_per_s: 0.0,
+            capacity: 8,
+            dumbbell: DumbbellParams::senninger2016_r1(),
+        })
+        .unwrap()
+        .with_dumbbell_saddle_shift(-0.35);
+        let lat_c = m_cluster.lattice();
+        let mut occ_c = vec![Species::Fe; lat_c.site_count()];
+        for (idx, sp) in occ_c.iter_mut().enumerate() {
+            if (idx * 19 + 5) % 4 == 0 {
+                *sp = Species::Cr;
+            }
+        }
+        let d0 = lat_c.site_at([6, 6, 6]).unwrap();
+        let d1 = lat_c.site_at([7, 7, 7]).unwrap(); // 1NN of d0
+        let d2 = lat_c.site_at([5, 5, 7]).unwrap(); // 1NN of d0, 2NN of d1
+        let far_v = lat_c.site_at([14, 14, 14]).unwrap(); // outside influence of d0/d1/d2
+        for &s_db in &[d0, d1, d2, far_v] {
+            occ_c[s_db] = Species::Fe;
+        }
+        let cluster_defects = [
+            Defect::Dumbbell {
+                site: d0,
+                axis: 0,
+                plus: Species::Fe,
+                minus: Species::Cr,
+            },
+            Defect::Dumbbell {
+                site: d1,
+                axis: 2,
+                plus: Species::Cr,
+                minus: Species::Fe,
+            },
+            Defect::Dumbbell {
+                site: d2,
+                axis: 4,
+                plus: Species::Fe,
+                minus: Species::Cr,
+            },
+            Defect::Vacancy { site: far_v },
+        ];
+        let mut sc = m_cluster
+            .state_with_defects(occ_c, &cluster_defects, 7)
+            .unwrap();
+        for step_i in 0..8 {
+            let mut cold = Vec::new();
+            m_cluster.encode_state(&sc, &mut cold);
+            // Query jumps in both ascending (0..8) and reverse (7..=0) order to hit 2b+1 and 2b cache entries.
+            for rec in 0..4 {
+                for j in 0..8 {
+                    let s_fresh = m_cluster.decode_state(&cold).unwrap();
+                    assert_eq!(
+                        m_cluster.raw_barrier(&sc, rec, j).to_bits(),
+                        m_cluster.raw_barrier(&s_fresh, rec, j).to_bits(),
+                        "step {step_i} rec {rec} jump {j} raw"
+                    );
+                    assert_eq!(
+                        m_cluster.energy_change(&sc, rec, j).to_bits(),
+                        m_cluster.energy_change(&s_fresh, rec, j).to_bits(),
+                        "step {step_i} rec {rec} jump {j} de"
+                    );
+                    assert_eq!(
+                        m_cluster.rate(&sc, rec, j).to_bits(),
+                        m_cluster.rate(&s_fresh, rec, j).to_bits(),
+                        "step {step_i} rec {rec} jump {j} rate"
+                    );
+                }
+                let sc_rev = m_cluster.decode_state(&cold).unwrap();
+                for j in (0..8).rev() {
+                    let s_fresh = m_cluster.decode_state(&cold).unwrap();
+                    assert_eq!(
+                        m_cluster.energy_change(&sc_rev, rec, j).to_bits(),
+                        m_cluster.energy_change(&s_fresh, rec, j).to_bits(),
+                        "step {step_i} rec {rec} rev jump {j} de"
+                    );
+                    assert_eq!(
+                        m_cluster.rate(&sc_rev, rec, j).to_bits(),
+                        m_cluster.rate(&s_fresh, rec, j).to_bits(),
+                        "step {step_i} rec {rec} rev jump {j} rate"
+                    );
+                }
+            }
+            // Distant record 3 remains valid across a cluster dumbbell jump while nearby records 0..3 invalidate.
+            let chosen = (0..3)
+                .flat_map(|r| (0..8).map(move |j| (r, j)))
+                .find(|&(r, j)| {
+                    let mut probe = sc.clone();
+                    m_cluster
+                        .apply_reversible(
+                            &mut probe,
+                            &FeCrRisEvent::DumbbellJump { rec: r, jump: j },
+                        )
+                        .is_ok()
+                        && probe.recombined() == sc.recombined()
+                })
+                .expect("cluster must have an available non-recombining dumbbell jump");
+            let ev = FeCrRisEvent::DumbbellJump {
+                rec: chosen.0,
+                jump: chosen.1,
+            };
+            let mut sc_cold = m_cluster.decode_state(&cold).unwrap();
+            let undo_c = m_cluster.apply_reversible(&mut sc, &ev).unwrap();
+            m_cluster.apply(&mut sc_cold, &ev).unwrap();
+            assert_eq!(
+                sc.floored_dumbbell_jumps(),
+                sc_cold.floored_dumbbell_jumps()
+            );
+            // Undo must invalidate floor cache cleanly so re-applying matches cold state.
+            m_cluster.undo(&mut sc, undo_c);
+            assert_eq!(sc.floor_model_uid.get(), 0);
+            m_cluster.apply_reversible(&mut sc, &ev).unwrap();
+            assert_eq!(
+                sc.floored_dumbbell_jumps(),
+                sc_cold.floored_dumbbell_jumps()
+            );
+        }
+    }
+
+    #[test]
+    fn check_invariants_and_decode_reject_peak_defects_below_active_defects() {
+        let model = FeCrRis::new(FeCrRisParams {
+            cells: [6, 6, 6],
+            sink_planes: vec![],
+            temperature_k: 773.0,
+            k0_dpa_per_s: 0.0,
+            capacity: 4,
+            dumbbell: DumbbellParams::senninger2016_r1(),
+        })
+        .unwrap();
+        let occ = vec![Species::Fe; model.lattice().site_count()];
+        let mut state = model
+            .state_with_defects(occ, &[Defect::Vacancy { site: 0 }], 1)
+            .unwrap();
+        assert_eq!(state.peak_defects(), 1);
+        assert!(model.check_invariants(&state).is_ok());
+
+        let mut bytes = Vec::new();
+        model.encode_state(&state, &mut bytes);
+        assert!(model.decode_state(&bytes).is_ok());
+
+        // Patch trailing `peak_defects` u64 to 0 while 1 vacancy record is active.
+        let tail = bytes.len() - 8;
+        bytes[tail..].copy_from_slice(&0_u64.to_le_bytes());
+        let err = model.decode_state(&bytes).unwrap_err();
+        assert!(
+            err.to_string().contains("peak_defects"),
+            "unexpected decode error: {err}"
+        );
+
+        state.peak_defects = 0;
+        assert_eq!(
+            model.check_invariants(&state),
+            Err(FeCrRisError::Inconsistent(
+                "peak_defects is less than active defects"
+            ))
+        );
     }
 }

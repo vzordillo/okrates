@@ -1,5 +1,9 @@
 //! Validates displacement tracking and the diffusion estimators of the Fe–Cr model.
 
+// Pinned seeds and expected values were recorded with deprecated seed-only helpers
+// (`random_state`, `random_sites`, `run_replicas`); keeping them keeps those results reproducible.
+#![allow(deprecated)]
+
 use okrates_core::ensemble::run_replicas;
 use okrates_core::{KmcRng, Simulation, Step};
 use okrates_models::bcc::{BccLattice, DISPLACEMENTS};
@@ -585,4 +589,24 @@ fn mean_jumps_counts_physical_jumps_not_the_crossing_event() {
     }
     let mean = expected.iter().sum::<u64>() as f64 / expected.len() as f64;
     assert_eq!(summarize(&runs, 8, 127).mean_jumps, mean);
+}
+
+/// A replica count whose result buffer cannot be addressed or allocated fails before any
+/// replica starts instead of launching that many parallel work items.
+#[test]
+fn transport_rejects_unallocatable_replica_counts_up_front() {
+    use okrates_models::fecr::FeCrError;
+    use okrates_models::fecr_diffusion::TransportError;
+    let model = equal_energy_model();
+    let cfg = TransportConfig::windowed(5.0, 25.0, 8, 1.0);
+    for runs in [1_u64 << 62, u64::MAX] {
+        assert!(
+            matches!(
+                run_transport(&model, 8, 1, runs, &cfg, 0),
+                Err(TransportError::Model(FeCrError::ReplicaAllocation(r))) if r == runs
+            ),
+            "runs {runs}"
+        );
+    }
+    assert_eq!(run_transport(&model, 8, 1, 2, &cfg, 0).unwrap().len(), 2);
 }

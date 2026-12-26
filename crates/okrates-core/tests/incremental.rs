@@ -686,3 +686,355 @@ fn sum_tree_catalog_allocated_bytes_and_into_parts() {
     sim2.step().unwrap();
     assert_eq!(sim2.into_state(), expected_state);
 }
+
+#[test]
+fn sum_tree_catalog_skips_unchanged_and_handles_duplicates_and_overflow_rollback() {
+    use okrates_core::{CatalogBackend, RateError, SumTreeCatalog};
+    use std::convert::Infallible;
+
+    // 1. Unchanged slots (including -0.0 normalized to +0.0) + duplicates + changing slots
+    // produce bit-identical SumTree nodes and trajectories vs DirectCatalog.
+    #[derive(Clone, Copy)]
+    struct DupUnchangedModel;
+
+    impl Model for DupUnchangedModel {
+        type State = u64;
+        type Event = usize;
+        type Error = Infallible;
+
+        fn enumerate_events(&self, state: &u64, emit: &mut dyn FnMut(usize, f64)) {
+            for slot in 0..8 {
+                emit(slot, self.slot_rate(state, slot));
+            }
+        }
+
+        fn apply(&self, state: &mut u64, event: &usize) -> Result<(), Infallible> {
+            *state = state.wrapping_add(*event as u64 + 1);
+            Ok(())
+        }
+    }
+
+    impl ReversibleModel for DupUnchangedModel {
+        type Undo = u64;
+
+        fn apply_reversible(&self, state: &mut u64, event: &usize) -> Result<u64, Infallible> {
+            let prev = *state;
+            *state = state.wrapping_add(*event as u64 + 1);
+            Ok(prev)
+        }
+
+        fn undo(&self, state: &mut u64, undo: u64) {
+            *state = undo;
+        }
+    }
+
+    impl IncrementalModel for DupUnchangedModel {
+        fn slot_count(&self, _: &u64) -> usize {
+            8
+        }
+
+        fn slot_rate(&self, state: &u64, slot: usize) -> f64 {
+            match slot {
+                0 => -0.0, // unchanged zero via negative zero
+                1 => 2.5,  // unchanged positive
+                2 => 0.0,  // unchanged zero
+                3 => 1.0 + (state % 4) as f64,
+                4 => 4.0 - (state % 4) as f64,
+                _ => (slot as f64) * 0.5, // unchanged positive
+            }
+        }
+
+        fn slot_event(&self, _: &u64, slot: usize) -> usize {
+            slot
+        }
+
+        fn affected_slots(&self, _: &u64, _: &usize, out: &mut Vec<usize>) {
+            // Mix unchanged slots, changed slots, and repeated duplicates.
+            out.extend([0, 1, 2, 3, 3, 4, 4, 1, 5, 6, 7, 3]);
+        }
+    }
+
+    let mut direct = Simulation::new(DupUnchangedModel, 0, 55);
+    let mut inc = IncrementalSimulation::new(DupUnchangedModel, 0, 55).unwrap();
+    for _ in 0..100 {
+        let sd = direct.step().unwrap();
+        let si = inc.step().unwrap();
+        assert_eq!(sd, si);
+        assert_eq!(direct.state(), inc.state());
+        assert_eq!(direct.time().to_bits(), inc.time().to_bits());
+        let rates: Vec<f64> = (0..8)
+            .map(|s| DupUnchangedModel.slot_rate(inc.state(), s))
+            .collect();
+        assert_eq!(*inc.tree(), SumTree::new(&rates));
+    }
+
+    // 2. Error ordering preserved when unchanged slots precede invalid rate or out-of-range slot.
+    struct UnchangedThenErrorModel(bool);
+
+    impl Model for UnchangedThenErrorModel {
+        type State = u64;
+        type Event = usize;
+        type Error = Infallible;
+
+        fn enumerate_events(&self, state: &u64, emit: &mut dyn FnMut(usize, f64)) {
+            for slot in 0..3 {
+                emit(slot, self.slot_rate(state, slot));
+            }
+        }
+
+        fn apply(&self, state: &mut u64, _: &usize) -> Result<(), Infallible> {
+            *state += 1;
+            Ok(())
+        }
+    }
+
+    impl ReversibleModel for UnchangedThenErrorModel {
+        type Undo = u64;
+
+        fn apply_reversible(&self, state: &mut u64, _: &usize) -> Result<u64, Infallible> {
+            let prev = *state;
+            *state += 1;
+            Ok(prev)
+        }
+
+        fn undo(&self, state: &mut u64, undo: u64) {
+            *state = undo;
+        }
+    }
+
+    impl IncrementalModel for UnchangedThenErrorModel {
+        fn slot_count(&self, _: &u64) -> usize {
+            3
+        }
+
+        fn slot_rate(&self, state: &u64, slot: usize) -> f64 {
+            if *state > 0 && !self.0 && slot == 1 {
+                return f64::NAN;
+            }
+            1.0
+        }
+
+        fn slot_event(&self, _: &u64, slot: usize) -> usize {
+            slot
+        }
+
+        fn affected_slots(&self, _: &u64, _: &usize, out: &mut Vec<usize>) {
+            out.push(0); // unchanged
+            if self.0 {
+                out.push(99); // out of range
+                out.push(1);
+            } else {
+                out.push(1); // NaN
+                out.push(99);
+            }
+        }
+    }
+
+    let mut s_oob = 0_u64;
+    let mut cat_oob = SumTreeCatalog::build(&UnchangedThenErrorModel(true), &s_oob).unwrap();
+    let tree_before = cat_oob.tree().clone();
+    assert!(matches!(
+        cat_oob.apply_and_update(&UnchangedThenErrorModel(true), &mut s_oob, 0),
+        Err(SimError::InvalidSlot {
+            slot: 99,
+            slot_count: 3
+        })
+    ));
+    assert_eq!(s_oob, 0);
+    assert_eq!(*cat_oob.tree(), tree_before);
+
+    let mut s_nan = 0_u64;
+    let mut cat_nan = SumTreeCatalog::build(&UnchangedThenErrorModel(false), &s_nan).unwrap();
+    assert!(matches!(
+        cat_nan.apply_and_update(&UnchangedThenErrorModel(false), &mut s_nan, 0),
+        Err(SimError::InvalidRate {
+            index: 1,
+            source: RateError::NaN
+        })
+    ));
+    assert_eq!(s_nan, 0);
+    assert_eq!(*cat_nan.tree(), tree_before);
+
+    // 3. Decrease + duplicate increase + overflowing increase rolls back tree and state atomically.
+    struct DupOverflowRollbackModel;
+
+    impl Model for DupOverflowRollbackModel {
+        type State = [f64; 3];
+        type Event = usize;
+        type Error = Infallible;
+
+        fn enumerate_events(&self, state: &[f64; 3], emit: &mut dyn FnMut(usize, f64)) {
+            for (slot, &r) in state.iter().enumerate() {
+                emit(slot, r);
+            }
+        }
+
+        fn apply(&self, state: &mut [f64; 3], _: &usize) -> Result<(), Infallible> {
+            *state = [f64::MAX, 1.0, f64::MAX];
+            Ok(())
+        }
+    }
+
+    impl ReversibleModel for DupOverflowRollbackModel {
+        type Undo = [f64; 3];
+
+        fn apply_reversible(
+            &self,
+            state: &mut [f64; 3],
+            _: &usize,
+        ) -> Result<[f64; 3], Infallible> {
+            let prev = *state;
+            *state = [f64::MAX, 1.0, f64::MAX];
+            Ok(prev)
+        }
+
+        fn undo(&self, state: &mut [f64; 3], undo: [f64; 3]) {
+            *state = undo;
+        }
+    }
+
+    impl IncrementalModel for DupOverflowRollbackModel {
+        fn slot_count(&self, _: &[f64; 3]) -> usize {
+            3
+        }
+
+        fn slot_rate(&self, state: &[f64; 3], slot: usize) -> f64 {
+            state[slot]
+        }
+
+        fn slot_event(&self, _: &[f64; 3], slot: usize) -> usize {
+            slot
+        }
+
+        fn affected_slots(&self, _: &[f64; 3], _: &usize, out: &mut Vec<usize>) {
+            // Duplicate decreasing slot 1, duplicate increasing slot 0, then overflowing slot 2.
+            out.extend([0, 0, 1, 1, 2]);
+        }
+    }
+
+    let mut ov_state = [1.0, f64::MAX, 0.0];
+    let ov_before = ov_state;
+    let mut ov_cat = SumTreeCatalog::build(&DupOverflowRollbackModel, &ov_state).unwrap();
+    let ov_tree_before = ov_cat.tree().clone();
+    assert!(matches!(
+        ov_cat.apply_and_update(&DupOverflowRollbackModel, &mut ov_state, 1),
+        Err(SimError::TotalRateNotFinite)
+    ));
+    assert_eq!(ov_state, ov_before);
+    assert_eq!(*ov_cat.tree(), ov_tree_before);
+}
+
+#[test]
+fn sum_tree_catalog_simultaneous_extreme_decrease_increase_and_rollback() {
+    use okrates_core::{CatalogBackend, SumTreeCatalog, verify_incremental_step_parity};
+    use std::convert::Infallible;
+
+    // 4-slot tree where left subtree (slots 0, 1) and right subtree (slots 2, 3) are distinct:
+    // simultaneously swapping `0.6 * f64::MAX` from slot 0 to slot 2 (with increasing slot 2
+    // emitted before decreasing slot 0) must succeed without spurious intermediate overflow,
+    // and an actual final overflow must roll back both state and tree bit-identically.
+    #[derive(Clone, Copy)]
+    struct ExtremeSubtreeModel {
+        next: [f64; 4],
+    }
+
+    impl Model for ExtremeSubtreeModel {
+        type State = [f64; 4];
+        type Event = usize;
+        type Error = Infallible;
+
+        fn enumerate_events(&self, state: &[f64; 4], emit: &mut dyn FnMut(usize, f64)) {
+            for (slot, &r) in state.iter().enumerate() {
+                emit(slot, r);
+            }
+        }
+
+        fn apply(&self, state: &mut [f64; 4], _: &usize) -> Result<(), Infallible> {
+            *state = self.next;
+            Ok(())
+        }
+    }
+
+    impl ReversibleModel for ExtremeSubtreeModel {
+        type Undo = [f64; 4];
+
+        fn apply_reversible(
+            &self,
+            state: &mut [f64; 4],
+            _: &usize,
+        ) -> Result<[f64; 4], Infallible> {
+            let prev = *state;
+            *state = self.next;
+            Ok(prev)
+        }
+
+        fn undo(&self, state: &mut [f64; 4], undo: [f64; 4]) {
+            *state = undo;
+        }
+    }
+
+    impl IncrementalModel for ExtremeSubtreeModel {
+        fn slot_count(&self, _: &[f64; 4]) -> usize {
+            4
+        }
+
+        fn slot_rate(&self, state: &[f64; 4], slot: usize) -> f64 {
+            state[slot]
+        }
+
+        fn slot_event(&self, _: &[f64; 4], slot: usize) -> usize {
+            slot
+        }
+
+        fn affected_slots(&self, _: &[f64; 4], _: &usize, out: &mut Vec<usize>) {
+            // Emit increasing right-subtree slots before decreasing left-subtree slot, with duplicates.
+            out.extend([2, 1, 0, 2, 0]);
+        }
+    }
+
+    let big = 0.6 * f64::MAX;
+    let small = 0.1 * f64::MAX;
+
+    // 1. Valid simultaneous decrease + increase across subtrees (`0.6*MAX` moves slot 0 -> slot 2).
+    let ok_model = ExtremeSubtreeModel {
+        next: [0.0, 0.0, big, 0.0],
+    };
+    let mut ok_state = [big, 0.0, 0.0, 0.0];
+    let ok_before = ok_state;
+    let mut ok_cat = SumTreeCatalog::build(&ok_model, &ok_state).unwrap();
+    ok_cat
+        .apply_and_update(&ok_model, &mut ok_state, 0)
+        .unwrap();
+    assert_eq!(ok_state, [0.0, 0.0, big, 0.0]);
+    assert_eq!(*ok_cat.tree(), SumTree::new(&ok_state));
+    verify_incremental_step_parity(&ok_model, &ok_before, &ok_state, &0, ok_cat.tree(), 0.0)
+        .unwrap();
+
+    // 2. Final overflow (`0.6*MAX + 0.6*MAX > f64::MAX`) rolls back state & tree bit-identically.
+    let fail_model = ExtremeSubtreeModel {
+        next: [small, big, big, 0.0],
+    };
+    let mut fail_state = [big, small, 0.0, 0.0];
+    let fail_before = fail_state;
+    let mut fail_cat = SumTreeCatalog::build(&fail_model, &fail_state).unwrap();
+    let tree_before = fail_cat.tree().clone();
+    assert!(matches!(
+        fail_cat.apply_and_update(&fail_model, &mut fail_state, 0),
+        Err(SimError::TotalRateNotFinite)
+    ));
+    assert_eq!(fail_state, fail_before);
+    assert_eq!(*fail_cat.tree(), tree_before);
+    assert_eq!(
+        fail_cat
+            .tree()
+            .nodes()
+            .iter()
+            .map(|v| v.to_bits())
+            .collect::<Vec<_>>(),
+        tree_before
+            .nodes()
+            .iter()
+            .map(|v| v.to_bits())
+            .collect::<Vec<_>>()
+    );
+}

@@ -1539,3 +1539,211 @@ fn t4_reversible_undo_checkpoint_roundtrip_and_validation_errors() {
     let cov_huge = m_huge_sum.langmuir_equilibrium_coverage(0).unwrap();
     assert!((cov_huge[0] - (1.0 / 3.0)).abs() <= 1e-14);
 }
+
+/// Interacting CO oxidation on 3D FCC (z = 12, overlapping pair neighbourhoods; on 2 cells per
+/// axis neighbours also repeat): the incremental catalog stays bit-equal to a full rebuild.
+#[test]
+fn fcc_interacting_co_oxidation_incremental_parity() {
+    let single_rules = vec![
+        SingleSiteRule::adsorption(0, 1.0, 12.0).unwrap(),
+        SingleSiteRule::desorption(0, 3.5).unwrap(),
+    ];
+    let pair_rules = vec![
+        PairRule::dissociative_adsorption(1, 1, 1.0, 18.0).unwrap(),
+        PairRule::associative_desorption(1, 1, 1.5).unwrap(),
+        PairRule::diffusion(0, 25.0).unwrap(),
+        PairRule::diffusion(1, 8.0).unwrap(),
+        PairRule::reaction((Some(0), Some(1)), (None, None), 40.0).unwrap(),
+    ];
+    let ener = LatticeGasEnergetics {
+        temperature_k: 550.0,
+        site_energies_ev: vec![-0.05, -0.02],
+        pair_interactions_ev: vec![0.04, -0.02, -0.02, 0.06],
+    };
+    for (cells, seed) in [([3, 3, 3], 993), ([2, 2, 2], 994)] {
+        let lat = PeriodicLattice::fcc(cells, 3.6e-10).unwrap();
+        let model = LatticeGas::new(
+            lat,
+            2,
+            single_rules.clone(),
+            pair_rules.clone(),
+            Some(ener.clone()),
+        )
+        .unwrap();
+        let init = model.empty_state();
+        assert_incremental_parity("fcc_co_oxidation", &model, init, seed, 300);
+    }
+}
+
+/// 2x2 periodic multi-bond lattice with two site types, two pathways, zero-rate rules, and
+/// lateral pair interactions (plus `species_count > 32` and mismatched-event fallbacks):
+/// filtered `affected_slots` preserves exact `tol = 0.0` incremental parity at every step.
+#[test]
+fn periodic_2x2_multibond_typed_pathway_zero_rate_and_fallback_incremental_parity() {
+    let lat = PeriodicLattice::from_unit_cell(
+        [2, 2, 1],
+        [2, 1, 1],
+        [true, true, false],
+        [
+            [1.5e-10, 0.0, 0.0],
+            [0.0, 3.0e-10, 0.0],
+            [0.0, 0.0, 3.0e-10],
+        ],
+        &[
+            BasisSite {
+                offset_ticks: [0, 0, 0],
+                site_type: 0,
+            },
+            BasisSite {
+                offset_ticks: [1, 0, 0],
+                site_type: 1,
+            },
+        ],
+        &[
+            // Intra-cell and wrapped x hops between site_type 0 and 1 on pathway 0.
+            HopStencil {
+                from_basis: 0,
+                delta_ticks: [1, 0, 0],
+                pathway: 0,
+            },
+            HopStencil {
+                from_basis: 0,
+                delta_ticks: [-1, 0, 0],
+                pathway: 0,
+            },
+            HopStencil {
+                from_basis: 1,
+                delta_ticks: [1, 0, 0],
+                pathway: 0,
+            },
+            HopStencil {
+                from_basis: 1,
+                delta_ticks: [-1, 0, 0],
+                pathway: 0,
+            },
+            // Parallel +y and -y multi-bonds (both wrap to the same neighbor on L_y = 2) on pathway 1.
+            HopStencil {
+                from_basis: 0,
+                delta_ticks: [0, 1, 0],
+                pathway: 1,
+            },
+            HopStencil {
+                from_basis: 0,
+                delta_ticks: [0, -1, 0],
+                pathway: 1,
+            },
+            HopStencil {
+                from_basis: 1,
+                delta_ticks: [0, 1, 0],
+                pathway: 1,
+            },
+            HopStencil {
+                from_basis: 1,
+                delta_ticks: [0, -1, 0],
+                pathway: 1,
+            },
+        ],
+    )
+    .unwrap();
+
+    let single_rules = vec![
+        SingleSiteRule::adsorption(0, 1.0, 14.0)
+            .unwrap()
+            .with_site_type(0),
+        SingleSiteRule::desorption(0, 4.0)
+            .unwrap()
+            .with_site_type(0),
+        SingleSiteRule::adsorption(1, 1.0, 11.0)
+            .unwrap()
+            .with_site_type(1),
+        SingleSiteRule::desorption(1, 3.0)
+            .unwrap()
+            .with_site_type(1),
+        SingleSiteRule::adsorption(2, 1.0, 6.0).unwrap(),
+        SingleSiteRule::desorption(2, 5.0).unwrap(),
+        // Disabled zero-rate single rules.
+        SingleSiteRule::adsorption(0, 0.0, 10.0).unwrap(),
+        SingleSiteRule::conversion(0, 1, 0.0).unwrap(),
+    ];
+    let pair_rules = vec![
+        PairRule::diffusion(0, 20.0).unwrap().with_pathway(1),
+        PairRule::diffusion(1, 15.0).unwrap().with_pathway(1),
+        PairRule::diffusion(2, 12.0).unwrap().with_pathway(0),
+        PairRule::reaction((Some(0), Some(1)), (None, None), 30.0)
+            .unwrap()
+            .with_pathway(0),
+        PairRule::dissociative_adsorption(0, 1, 1.0, 9.0)
+            .unwrap()
+            .with_pathway(0),
+        // Disabled zero-rate pair rules.
+        PairRule::diffusion(0, 0.0).unwrap().with_pathway(0),
+        PairRule::reaction((Some(1), Some(2)), (None, None), 0.0).unwrap(),
+    ];
+    let ener = LatticeGasEnergetics {
+        temperature_k: 520.0,
+        // 2 site_types x 3 species = 6 entries.
+        site_energies_ev: vec![-0.04, 0.02, -0.01, 0.03, -0.05, 0.01],
+        // Symmetric 3x3 pair interaction matrix.
+        pair_interactions_ev: vec![0.05, -0.03, 0.02, -0.03, 0.04, -0.01, 0.02, -0.01, 0.03],
+    };
+
+    for with_energetics in [true, false] {
+        let model = LatticeGas::new(
+            lat.clone(),
+            3,
+            single_rules.clone(),
+            pair_rules.clone(),
+            with_energetics.then(|| ener.clone()),
+        )
+        .unwrap();
+        assert_incremental_parity(
+            if with_energetics {
+                "2x2_multibond_interacting"
+            } else {
+                "2x2_multibond_noninteracting"
+            },
+            &model,
+            model.empty_state(),
+            1701,
+            250,
+        );
+
+        // Mismatched (state, event) call to `affected_slots` falls back safely without missing slots.
+        let empty = model.empty_state();
+        let mut fallback_slots = Vec::new();
+        // Rule 0 produces Some(0) on site 0, whereas `empty` has `None` on site 0 -> state/event mismatch.
+        model.affected_slots(
+            &empty,
+            &LatticeGasEvent::SingleSite { site: 0, rule: 0 },
+            &mut fallback_slots,
+        );
+        assert!(fallback_slots.len() >= model.single_rules().len());
+    }
+
+    // Unindexed `species_count > 32` fallback path also preserves exact `tol = 0.0` parity.
+    let sq = PeriodicLattice::square_2d([2, 2], 2.8e-10).unwrap();
+    let many_species = LatticeGas::new(
+        sq,
+        33,
+        vec![
+            SingleSiteRule::adsorption(0, 1.0, 10.0).unwrap(),
+            SingleSiteRule::desorption(0, 4.0).unwrap(),
+            SingleSiteRule::adsorption(32, 1.0, 8.0).unwrap(),
+            SingleSiteRule::desorption(32, 3.0).unwrap(),
+        ],
+        vec![
+            PairRule::diffusion(0, 15.0).unwrap(),
+            PairRule::diffusion(32, 12.0).unwrap(),
+            PairRule::reaction((Some(0), Some(32)), (None, None), 25.0).unwrap(),
+        ],
+        None,
+    )
+    .unwrap();
+    assert_incremental_parity(
+        "many_species_fallback",
+        &many_species,
+        many_species.empty_state(),
+        1702,
+        150,
+    );
+}

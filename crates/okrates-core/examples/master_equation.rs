@@ -10,6 +10,10 @@ use okrates_core::{
 const REPLICAS: u64 = 20_000;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if std::env::args_os().len() > 1 {
+        eprintln!("usage: master_equation");
+        std::process::exit(2);
+    }
     let edges = [
         (0, 1, 2.0),
         (1, 2, 1.0),

@@ -159,12 +159,12 @@ Each case starts with the physical model and reference check, shows the library 
 let rate = jump_rate(1e13, 0.65, 800.0)?;
 let t_end = 1000.0 / (8.0 * rate);
 let lattice = BccLattice::new([4, 4, 4])?;
-let replicas = run_replicas(20261117, 2000, |_, seed| {
+let replicas = run_ensemble(20261117, 2000, |ctx| {
     let model = VacancyDiffusion::new(lattice.clone(), rate);
     let state = model.initial_state(0).expect("site 0 is valid");
-    let mut sim = Simulation::new(model, state, seed);
+    let mut sim = Simulation::with_rng(model, state, ctx.rng(StreamRole::Dynamics));
     // Advance across uniform sample times up to t_end and fit R^2 / (6 * t).
-})?;
+});
 ```
 
 ```bash
@@ -173,13 +173,13 @@ cargo run --release -p okrates-models --example vacancy_msd
 
 ```text
 D_theory = 6.605171778304e-11 m^2/s
-d_hat = 6.683048898106e-11 m^2/s
-se = 1.067433630227e-12 m^2/s
-z_score_vs_theory = 0.729573414189
+d_hat = 6.602991299584e-11 m^2/s
+se = 1.018090093031e-12 m^2/s
+z_score_vs_theory = -0.021417345428
 runs = 2000
 ```
 
-**Result.** Across `2,000` independent runs (~`1,000` jumps each), `d_hat` agrees with `r a²` within `0.73` standard errors.
+**Result.** Across `2,000` independent runs (~`1,000` jumps each), `d_hat` agrees with `r a²` within `0.02` standard errors.
 
 <table>
   <tr>
@@ -527,16 +527,16 @@ On full physics workloads (`application_benchmark`, `[16, 16, 16]` Fe–Cr RIS a
 
 | Workload | Active slots M | Mean updated ⟨k⟩ | Incremental throughput (events/s) | Incremental / Direct speedup | Parity |
 |---|---:|---:|---:|---:|---|
-| Fe–Cr RIS (`1` defect) | 33 | 8.12 | 118,066 | `1.40×` | `PARITY_OK` |
-| Fe–Cr RIS (`4` defects) | 81 | 8.00 | 121,618 | `1.27×` | `PARITY_OK` |
-| Fe–Cr RIS (`16` defects) | 273 | 10.25 | 40,022 | `5.07×` | `PARITY_OK` |
-| `reaction_network` (Michaelis–Menten) | 3 | 3.00 | 4,623,454 | `0.92×` | `PARITY_OK` |
-| `lattice_hopping` (FCC `4×4×4`, `32` ions) | 384 | 14.64 | 1,239,687 | `4.43×` | `PARITY_OK` |
-| `lattice_gas` (CO oxidation `8×8`) | 1,408 | 219.88 | 62,304 | `1.06×` | `PARITY_OK` |
+| Fe–Cr RIS (`1` defect) | 33 | 8.12 | 142,755 | `1.29×` | `PARITY_OK` |
+| Fe–Cr RIS (`4` defects) | 81 | 8.00 | 151,816 | `1.31×` | `PARITY_OK` |
+| Fe–Cr RIS (`16` defects) | 273 | 11.75 | 86,247 | `6.72×` | `PARITY_OK` |
+| `reaction_network` (Michaelis–Menten) | 3 | 3.00 | 7,774,810 | `0.88×` | `PARITY_OK` |
+| `lattice_hopping` (FCC `4×4×4`, `32` ions) | 384 | 14.64 | 2,063,572 | `5.31×` | `PARITY_OK` |
+| `lattice_gas` (CO oxidation `8×8`) | 1,408 | 43.62 | 228,245 | `3.17×` | `PARITY_OK` |
 
-- **Catalog scaling vs. local physics cost:** At `1–4` RIS defects (`M = 33–81`), local mixed-bond/saddle evaluation dominates over tree updates (`1.27–1.40×`); at `16` defects (`M = 273`, `3.75%` affected slots), incremental updates reach `5.07×`. Likewise, `lattice_hopping` achieves `4.43×` (`1.24M events/s`), `lattice_gas` (`⟨k⟩ = 219.88` from 2-hop lateral pair invalidation) sees `1.06×`, and 3-channel `reaction_network` favors `DirectCatalog` (`0.92×`, `4.62M events/s`).
-- **Defect-pool capacity invariance:** Varying Fe–Cr RIS pool capacity across `P = 4, 8, 16, 64` (`M = 33..513`) reproduces exact `time_bits = 0x3f83e2f74df9cd21` and identical counters (`created = 3, absorbed_v = 2, absorbed_i = 3, floored_db = 67`).
-- **Barrier-floor evaluations vs. fired transitions:** In the `773 K` mixed-dumbbell test (`2,000` steps), candidate floor evaluations exceed executed floored jumps under both policies (`714` evaluations vs `167` fired for `symmetric_floor`; `1363` vs `482` for `unfloored`).
+- **Catalog scaling vs. local physics cost:** At `1–4` RIS defects (`M = 33–81`), local mixed-bond/saddle evaluation dominates over tree updates (`1.29–1.31×`); at `16` defects (`M = 273`, `4.30%` affected slots), incremental updates reach `6.72×`. Likewise, `lattice_hopping` achieves `5.31×` (`2.06M events/s`), `lattice_gas` (`⟨k⟩ = 43.62`, `3.10%` of `1,408` slots via active-rule filtering) reaches `3.17×` (`228k events/s`), and 3-channel `reaction_network` favors `DirectCatalog` (`0.88×`, `7.77M events/s`).
+- **Defect-pool capacity invariance:** Varying Fe–Cr RIS pool capacity across `P = 4, 8, 16, 64` (`M = 33..513`) reproduces exact `time_bits = 0x3f74c2cbd04f5933` and identical counters (`created = 2, absorbed_v = 1, absorbed_i = 2, floored_db = 61`).
+- **Barrier-floor evaluations vs. fired transitions:** In the `773 K` mixed-dumbbell test (`2,000` steps), candidate floor evaluations exceed executed floored jumps under both policies (`1128` evaluations vs `287` fired for `symmetric_floor`; `4126` vs `1113` for `unfloored`).
 
 ## Testing
 

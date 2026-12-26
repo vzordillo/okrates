@@ -355,6 +355,7 @@ fn gcd_u128(mut a: u128, mut b: u128) -> u128 {
 }
 
 /// Exact combinatorial binomial coefficient `C(n, k)` using `gcd` cancellation to minimize overflow.
+#[inline]
 fn checked_binom_u128(n: u64, k: u32) -> Option<u128> {
     let k = u64::from(k);
     if k > n {
@@ -363,7 +364,19 @@ fn checked_binom_u128(n: u64, k: u32) -> Option<u128> {
     if k == 0 || k == n {
         return Some(1);
     }
+    if k == 1 {
+        return Some(u128::from(n));
+    }
+    if k == 2 {
+        return Some((u128::from(n) * u128::from(n - 1)) >> 1);
+    }
     let k = k.min(n - k);
+    if k == 1 {
+        return Some(u128::from(n));
+    }
+    if k == 2 {
+        return Some((u128::from(n) * u128::from(n - 1)) >> 1);
+    }
     let mut acc = 1_u128;
     for i in 1..=k {
         let num = u128::from(n - k + i);
@@ -933,5 +946,64 @@ impl Checkpointable for ReactionNetwork {
             counts,
             fired_counts,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{checked_binom_u128, gcd_u128};
+
+    fn checked_binom_general(n: u64, k: u32) -> Option<u128> {
+        let k = u64::from(k);
+        if k > n {
+            return Some(0);
+        }
+        if k == 0 || k == n {
+            return Some(1);
+        }
+        let k = k.min(n - k);
+        let mut acc = 1_u128;
+        for i in 1..=k {
+            let num = u128::from(n - k + i);
+            let den = u128::from(i);
+            let g = gcd_u128(acc, den);
+            acc = (acc / g).checked_mul(num / (den / g))?;
+        }
+        Some(acc)
+    }
+
+    #[test]
+    fn checked_binom_fast_paths_match_general_loop() {
+        for n in [
+            0_u64,
+            1,
+            2,
+            3,
+            4,
+            5,
+            1000,
+            u64::from(u32::MAX),
+            u64::MAX - 1,
+            u64::MAX,
+        ] {
+            for k in 0..=4_u32 {
+                assert_eq!(
+                    checked_binom_u128(n, k),
+                    checked_binom_general(n, k),
+                    "n={n}, k={k}"
+                );
+            }
+            if let Ok(n32) = u32::try_from(n) {
+                for d in 0..=2_u32 {
+                    if let Some(k) = n32.checked_sub(d) {
+                        assert_eq!(
+                            checked_binom_u128(n, k),
+                            checked_binom_general(n, k),
+                            "n={n}, k={k}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }

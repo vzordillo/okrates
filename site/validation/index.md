@@ -18,11 +18,13 @@ only with `--include-ignored`.
 | A failed step leaves no trace | `incremental.rs`: `failed_incremental_steps_roll_back_state_tree_clock_and_rng_atomically` | State, clock and RNG before the step |
 | Restart is exact | `okrates-core/tests/restart.rs`: `resumed_trajectory_matches_uninterrupted`, `golden_checkpoint_bytes`; `okrates-models/tests/restart.rs` | Uninterrupted run, stored bytes |
 | Ensembles do not depend on thread count | `okrates-core/tests/ensemble.rs`: `run_ensemble_is_identical_for_one_and_four_threads` | One-thread run |
+| Sensitivity and uncertainty estimators match exact laws | `okrates-core/tests/stationary_sensitivity.rs`: `s1_windowed_estimator_matches_stationary_value` (*full*), `s6_window_length_controls_bias_on_two_state_chain` (*full*); `uncertainty.rs`: `u1_small_spread_matches_lognormal_variance` (*full*) | Exact stationary derivative and log-normal variance |
 | Lattice models sample Boltzmann equilibrium | `okrates-models/tests/lattice_gas.rs`, `lattice_hopping.rs`, `reaction_network.rs` (`t1_`/`t2_` tests) | Exact CTMC stationary and transient solutions |
 | Fe–Cr rates obey detailed balance, also with the barrier floor | `okrates-models/tests/fecr.rs`: `detailed_balance_is_exact`; `fecr_martinez.rs`: `detailed_balance`, `floor_preserves_detailed_balance` | $\pi_x k_{xy} = \pi_y k_{yx}$ on every edge |
 | Martínez 2012 constants and barriers | `fecr_martinez.rs`: `constants_match_json`, `table2_barriers`, `oracle_0k`, `oracle_t800` | Table I and Table II of the paper |
 | Dumbbell barriers hold at temperature | `okrates-models/tests/fecr_ris.rs`: `t2_detailed_balance`, `t16_defining_barriers_hold_at_t` | The four defining pure-Fe barriers |
 | Recombination and sink rules | `fecr_ris.rs`: `t10_recombination_shells_and_fill_rule`, `t11_sink_absorption`, `recombination_takes_precedence_over_sink_absorption` | Hand-built configurations |
+| RIS catalog parity, conservation and restart | `fecr_ris.rs`: `t4_catalog_matches_rebuild` (*full*), `t5a_atom_conservation_without_creation` (*full*), `t5b_defect_bookkeeping_with_creation` (*full*), `t7_bitwise_restart` (*full*) | Rebuild after every event, atom and defect counts, uninterrupted run |
 | Recorded outputs do not drift | `okrates-core/tests/regression.rs`, `okrates-models/tests/regression.rs` | Pinned digests from earlier runs |
 
 Every new test is checked by injecting the bug it targets and confirming

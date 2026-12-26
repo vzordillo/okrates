@@ -127,6 +127,12 @@ impl MultiVacancyDiffusion {
         })
     }
 
+    /// Random vacancy sites drawn from `KmcRng::from_seed(seed)`, the dynamics stream of
+    /// `IncrementalSimulation::new(.., seed)`. Kept so recorded seeds stay reproducible.
+    #[deprecated(
+        note = "draws from stream 0 of `seed`, the stream `Simulation::new(.., seed)` uses; pass \
+            `KmcRng::for_replica(seed, 0, StreamRole::InitialState)` to `random_sites_with_rng` instead"
+    )]
     pub fn random_sites(&self, count: usize, seed: u64) -> Result<Vec<usize>, MultiVacancyError> {
         let mut rng = KmcRng::from_seed(seed);
         self.random_sites_with_rng(count, &mut rng)
@@ -309,12 +315,13 @@ impl IncrementalModel for MultiVacancyDiffusion {
         }
         out.extend((0..8).map(|d| event.vacancy * 8 + d));
         let old = self.lattice.neighbor(new, 7 - event.direction);
+        // Only the slot of each adjacent vacancy `w` that points back at `old` or `new` changes.
         for site in [old, new] {
-            for &neighbor in self.lattice.neighbors(site) {
+            for (dir, &neighbor) in self.lattice.neighbors(site).iter().enumerate() {
                 if let Some(w) = state.site_vacancy[neighbor]
                     && w != event.vacancy
                 {
-                    out.extend((0..8).map(|d| w * 8 + d));
+                    out.push(w * 8 + (7 - dir));
                 }
             }
         }

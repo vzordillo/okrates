@@ -1052,7 +1052,8 @@ impl LatticeHopping {
         pathways: Vec<PathwayParams>,
         temperature_k: f64,
     ) -> Result<Self, LatticeHoppingError> {
-        if !temperature_k.is_finite() || temperature_k <= 0.0 {
+        let kbt = BOLTZMANN_EV_PER_K * temperature_k;
+        if !temperature_k.is_finite() || temperature_k <= 0.0 || !kbt.is_finite() || kbt <= 0.0 {
             return Err(LatticeHoppingError::InvalidTemperature(temperature_k));
         }
         for (site_type, &energy_ev) in site_energies_ev.iter().enumerate() {
@@ -1108,7 +1109,6 @@ impl LatticeHopping {
             return Err(LatticeHoppingError::InvalidMetric);
         }
 
-        let kbt = BOLTZMANN_EV_PER_K * temperature_k;
         for p in &pathways {
             for &e_from in &site_energies_ev {
                 for &e_to in &site_energies_ev {

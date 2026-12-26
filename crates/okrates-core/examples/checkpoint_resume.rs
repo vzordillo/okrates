@@ -6,6 +6,10 @@ use okrates_core::reference::GraphRandomWalk;
 use okrates_core::{CheckpointError, Simulation};
 
 fn main() -> Result<(), Box<dyn Error>> {
+    if std::env::args_os().len() > 1 {
+        eprintln!("usage: checkpoint_resume");
+        std::process::exit(2);
+    }
     let mut edges = vec![vec![(1, 1.0), (2, 2.0)], vec![(0, 3.0)], vec![(0, 1.0)]];
     let model = GraphRandomWalk::new(edges.clone())?;
     let seed = 42;

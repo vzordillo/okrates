@@ -474,3 +474,112 @@ fn t8_non_finite_horizon_is_an_error_without_stepping() {
         assert_eq!(run.accumulated()[0].to_bits(), acc);
     }
 }
+
+#[test]
+fn t9_advance_to_exact_clock_does_zero_enumerations_and_handles_tiny_rates() {
+    struct CountingTwoStage {
+        rates: [f64; 2],
+        enum_calls: Cell<usize>,
+    }
+
+    impl Model for CountingTwoStage {
+        type State = usize;
+        type Event = usize;
+        type Error = Infallible;
+
+        fn enumerate_events(&self, state: &usize, emit: &mut dyn FnMut(usize, f64)) {
+            self.enum_calls.set(self.enum_calls.get() + 1);
+            emit(0, self.rates[*state]);
+        }
+
+        fn apply(&self, state: &mut usize, _: &usize) -> Result<(), Infallible> {
+            *state = 1 - *state;
+            Ok(())
+        }
+    }
+
+    impl RateDerivatives for CountingTwoStage {
+        fn parameter_count(&self) -> usize {
+            1
+        }
+
+        fn ln_rate_derivatives(&self, _: &usize, _: &usize, out: &mut [f64]) {
+            out[0] = 1.0;
+        }
+    }
+
+    // At t = 0 with tiny rate = 1e-308, advance_to(0.0) must return immediately without stepping.
+    let tiny = CountingTwoStage {
+        rates: [1e-308, 1e-308],
+        enum_calls: Cell::new(0),
+    };
+    let mut run_tiny = SensitivityRun::new(tiny, 0, KmcRng::from_seed(19)).unwrap();
+    let score0 = run_tiny.advance_to(0.0, |_, _| {}).unwrap();
+    assert_eq!(score0, vec![0.0]);
+    assert_eq!(run_tiny.model().enum_calls.get(), 0);
+    assert_eq!(run_tiny.steps(), 0);
+
+    // Exact event tie: first jump lands at dt1 into state 1 (rate = 1e-308).
+    // Advancing to dt1 must fire event 1 and stop without enumerating state 1,
+    // and re-querying advance_to(dt1) must also do zero enumerations.
+    let stage = CountingTwoStage {
+        rates: [1.0, 1e-308],
+        enum_calls: Cell::new(0),
+    };
+    let mut plain: Plain<CountingTwoStage> = Engine::new(
+        CountingTwoStage {
+            rates: [1.0, 1e-308],
+            enum_calls: Cell::new(0),
+        },
+        0,
+        23,
+    )
+    .unwrap();
+    let Step::Fired { dt: dt1, .. } = plain.step().unwrap() else {
+        panic!("expected event");
+    };
+
+    let mut run_tie = SensitivityRun::new(stage, 0, KmcRng::from_seed(23)).unwrap();
+    let score1 = run_tie.advance_to(dt1, |_, _| {}).unwrap();
+    assert_eq!(run_tie.steps(), 1);
+    assert_eq!(*run_tie.state(), 1);
+    assert_eq!(run_tie.model().enum_calls.get(), 1);
+    assert_eq!(score1, vec![1.0 - dt1]);
+
+    let score1_repeat = run_tie.advance_to(dt1, |_, _| {}).unwrap();
+    assert_eq!(score1_repeat, score1);
+    assert_eq!(run_tie.model().enum_calls.get(), 1);
+}
+
+#[test]
+fn t10_covariance_jackknife_avoids_large_n_cancellation() {
+    // f_i in {-1, +1} with zero mean, w_i = f_i * (1 + eps_i) with mean(eps) = 0 and mean(f * eps) = 0.
+    // Then f_i * w_i = 1 + eps_i, sum_f = 0, sum_w = 0, so the exact delete-one values are
+    // g_i = (N - 1 - eps_i) / (N - 2) and the exact jackknife SE is sqrt((N-1)/N * sum(eps_i^2)) / (N-2).
+    const N: usize = 4_000;
+    let eps = 1e-11;
+    let mut f = Vec::with_capacity(N);
+    let mut eps_vals = Vec::with_capacity(N);
+    for i in 0..N {
+        let sign = if i % 2 == 0 { 1.0 } else { -1.0 };
+        f.push(sign);
+        let q = (i / 2) % 2;
+        eps_vals.push(if q == 0 { eps } else { -eps });
+    }
+    let w: Vec<f64> = f
+        .iter()
+        .zip(&eps_vals)
+        .map(|(&fi, &e)| fi * (1.0 + e))
+        .collect();
+    let (cov, se) = covariance_jackknife(&f, &w);
+    let expected_cov = N as f64 / (N - 1) as f64;
+    let m = (N - 1) as f64;
+    let spread_exact: f64 = eps_vals.iter().map(|&e| (e / (m - 1.0)).powi(2)).sum();
+    let expected_se = (m / N as f64 * spread_exact).sqrt();
+    assert!((cov - expected_cov).abs() < 1e-14);
+    let rel = (se - expected_se).abs() / expected_se;
+    assert!(
+        rel < 1e-3,
+        "covariance_jackknife SE cancellation: got={se:e}, exact={expected_se:e}, rel={rel:e}"
+    );
+}

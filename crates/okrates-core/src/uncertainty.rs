@@ -67,41 +67,71 @@ impl Propagation {
         let s1: f64 = centred.iter().sum();
         let s2: f64 = centred.iter().map(|c| c * c).sum();
         let sum_e: f64 = self.squared_errors.iter().sum();
-        let estimate = (s2 - s1 * s1 / k) / (k - 1.0) - sum_e / k;
-        let leave_out: Vec<f64> = centred
+        let mean_e = sum_e / k;
+        let estimate = (s2 - s1 * s1 / k) / (k - 1.0) - mean_e;
+        if !s2.is_finite() || !mean_e.is_finite() {
+            return (estimate, f64::NAN);
+        }
+        // Drop the `k`-invariant leading constant `s2 / (m - 1) - (sum_e - mean_e) / m`
+        // from each delete-one value before centering to avoid `O(K)` cancellation.
+        let m = k - 1.0;
+        let deltas: Vec<f64> = centred
             .iter()
             .zip(&self.squared_errors)
-            .map(|(c, e)| {
-                let m = k - 1.0;
-                (s2 - c * c - (s1 - c) * (s1 - c) / m) / (m - 1.0) - (sum_e - e) / m
-            })
+            .map(|(c, e)| (e - mean_e) / m - (c * c + (s1 - c) * (s1 - c) / m) / (m - 1.0))
             .collect();
-        (estimate, jackknife_se(&leave_out))
+        (estimate, jackknife_se(&deltas))
     }
 
-    /// Mean over parameters `mean_k(m_k)` and its delete-one jackknife SE over `k`.
+    /// Mean over parameters `mean_k(m_k)` and its delete-one jackknife SE over `k`
+    /// (algebraically equal to the sample standard error of the mean).
     pub fn mean(&self) -> (f64, f64) {
         let k = self.means.len() as f64;
-        let sum: f64 = self.means.iter().sum();
-        let leave_out: Vec<f64> = self.means.iter().map(|m| (sum - m) / (k - 1.0)).collect();
-        (sum / k, jackknife_se(&leave_out))
+        let mean = self.means.iter().sum::<f64>() / k;
+        let var = self.means.iter().map(|m| (m - mean).powi(2)).sum::<f64>() / (k - 1.0);
+        (mean, (var / k).sqrt())
     }
 
     /// The 5 %, 50 % and 95 % quantiles of the per-sample means (E3-D1).
+    ///
+    /// Returns `[NaN; 3]` if any per-sample mean is `NaN`.
     pub fn quantiles(&self) -> [f64; 3] {
-        [0.05, 0.5, 0.95].map(|p| self.quantile(p))
+        if self.means.iter().any(|x| x.is_nan()) {
+            return [f64::NAN; 3];
+        }
+        let mut sorted = self.means.clone();
+        sorted.sort_by(f64::total_cmp);
+        [0.05, 0.5, 0.95].map(|p| sorted_quantile(&sorted, p))
     }
 
     /// Quantile `p` in `[0, 1]` of the per-sample means, linear interpolation between order
-    /// statistics at position `(K − 1)·p`. Panics if `p` is outside `[0, 1]`.
+    /// statistics at position `(K − 1)·p`.
+    ///
+    /// Returns `NaN` if any per-sample mean is `NaN`. Panics if `p` is outside `[0, 1]`.
     pub fn quantile(&self, p: f64) -> f64 {
         assert!((0.0..=1.0).contains(&p), "quantile level must be in [0, 1]");
+        if self.means.iter().any(|x| x.is_nan()) {
+            return f64::NAN;
+        }
         let mut sorted = self.means.clone();
         sorted.sort_by(f64::total_cmp);
-        let h = (sorted.len() - 1) as f64 * p;
-        let lo = h.floor() as usize;
-        let hi = (lo + 1).min(sorted.len() - 1);
-        sorted[lo] + (h - lo as f64) * (sorted[hi] - sorted[lo])
+        sorted_quantile(&sorted, p)
+    }
+}
+
+fn sorted_quantile(sorted: &[f64], p: f64) -> f64 {
+    let h = (sorted.len() - 1) as f64 * p;
+    let lo = h.floor() as usize;
+    let hi = (lo + 1).min(sorted.len() - 1);
+    let t = h - lo as f64;
+    let a = sorted[lo];
+    let b = sorted[hi];
+    if lo == hi || t == 0.0 || a == b {
+        a
+    } else if a.is_finite() && b.is_finite() && a.signum() == b.signum() {
+        a + t * (b - a)
+    } else {
+        (1.0 - t) * a + t * b
     }
 }
 
@@ -162,7 +192,12 @@ where
                     )
                 })
                 .collect();
-            let mean = values.iter().sum::<f64>() / n;
+            let sum: f64 = values.iter().sum();
+            let mean = if sum.is_finite() {
+                sum / n
+            } else {
+                values.iter().map(|&v| v / n).sum()
+            };
             let var = values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (n - 1.0);
             (mean, var / n)
         })
@@ -173,29 +208,49 @@ where
     })
 }
 
-/// First-order variance `Jᵀ Σ J` and the bias term `tr(Σ C)` with `C = Cov(Ĵ)` (E3-D2: reported
-/// side by side, not subtracted).
+/// Fallible version of [`first_order`]: computes `(Jᵀ Σ J, tr(Σ C))` with `C = Cov(Ĵ)`
+/// (E3-D2: reported side by side, not subtracted).
 ///
-/// Panics unless `sigma` and `j_cov` are `p × p` with `p = j.len()` and `sigma` is symmetric
-/// to within `1e-12` of its largest absolute entry.
-pub fn first_order(j: &[f64], sigma: &[Vec<f64>], j_cov: &[Vec<f64>]) -> (f64, f64) {
+/// Returns `Err` unless `sigma` and `j_cov` are `p × p` with `p = j.len()`, every entry of `j`,
+/// `sigma`, and `j_cov` is finite, `sigma` is symmetric per pair to within
+/// `1e-12 · max(√(|Σ_aa|·|Σ_bb|), |Σ_ab|, |Σ_ba|)`, and `sigma` is positive semi-definite
+/// (checked via complete-pivoting Cholesky with tolerance `1e-12` on the dimensionless
+/// correlation submatrix of positive-diagonal entries).
+pub fn try_first_order(
+    j: &[f64],
+    sigma: &[Vec<f64>],
+    j_cov: &[Vec<f64>],
+) -> Result<(f64, f64), &'static str> {
     let p = j.len();
-    assert!(
-        sigma.len() == p && sigma.iter().all(|row| row.len() == p),
-        "Σ must be p × p"
-    );
-    assert!(
-        j_cov.len() == p && j_cov.iter().all(|row| row.len() == p),
-        "Cov(Ĵ) must be p × p"
-    );
-    let scale = sigma.iter().flatten().fold(0.0_f64, |m, v| m.max(v.abs()));
+    if !(sigma.len() == p && sigma.iter().all(|row| row.len() == p)) {
+        return Err("Σ must be p × p");
+    }
+    if !(j_cov.len() == p && j_cov.iter().all(|row| row.len() == p)) {
+        return Err("Cov(Ĵ) must be p × p");
+    }
+    if !j.iter().all(|v| v.is_finite()) {
+        return Err("J entries must be finite");
+    }
+    if !sigma.iter().flatten().all(|v| v.is_finite()) {
+        return Err("Σ entries must be finite");
+    }
+    if !j_cov.iter().flatten().all(|v| v.is_finite()) {
+        return Err("Cov(Ĵ) entries must be finite");
+    }
+    const TOL: f64 = 1e-12;
     for a in 0..p {
         for b in 0..a {
-            assert!(
-                (sigma[a][b] - sigma[b][a]).abs() <= 1e-12 * scale,
-                "Σ must be symmetric"
-            );
+            let pair_scale = (sigma[a][a].abs().sqrt() * sigma[b][b].abs().sqrt())
+                .max(sigma[a][b].abs())
+                .max(sigma[b][a].abs());
+            let diff = (sigma[a][b] - sigma[b][a]).abs();
+            if !(diff.is_finite() && pair_scale.is_finite() && diff <= TOL * pair_scale) {
+                return Err("Σ must be symmetric");
+            }
         }
+    }
+    if !is_symmetric_psd(sigma) {
+        return Err("Σ must be positive semi-definite");
     }
     let mut quadratic = 0.0;
     let mut trace = 0.0;
@@ -205,5 +260,105 @@ pub fn first_order(j: &[f64], sigma: &[Vec<f64>], j_cov: &[Vec<f64>]) -> (f64, f
             trace += sigma[a][b] * j_cov[b][a];
         }
     }
-    (quadratic, trace)
+    Ok((quadratic, trace))
+}
+
+/// First-order variance `Jᵀ Σ J` and the bias term `tr(Σ C)` with `C = Cov(Ĵ)` (E3-D2: reported
+/// side by side, not subtracted).
+///
+/// Panics on any validation failure reported by [`try_first_order`].
+pub fn first_order(j: &[f64], sigma: &[Vec<f64>], j_cov: &[Vec<f64>]) -> (f64, f64) {
+    try_first_order(j, sigma, j_cov).unwrap_or_else(|msg| panic!("{msg}"))
+}
+
+/// Checks positive semi-definiteness of the symmetrized `0.5 * (Σ + Σᵀ)` in scale-invariant
+/// dimensionless coordinates.
+///
+/// Rejects any negative diagonal entry and any zero diagonal entry with a non-zero symmetrized
+/// off-diagonal, then runs complete-pivoting Cholesky (`TOL = 1e-12`) on the dimensionless
+/// correlation submatrix `C_ab = 0.5 * ((Σ_{ia,ib} / s_a) / s_b + (Σ_{ib,ia} / s_a) / s_b)`
+/// with `s_a = √Σ_{ia,ia}` and `C_aa = 1.0`.
+fn is_symmetric_psd(sigma: &[Vec<f64>]) -> bool {
+    let p = sigma.len();
+    if p == 0 {
+        return true;
+    }
+    const TOL: f64 = 1e-12;
+    let mut pos_idx = Vec::with_capacity(p);
+    let mut std_devs = Vec::with_capacity(p);
+    for (i, row) in sigma.iter().enumerate() {
+        let d = row[i];
+        if !d.is_finite() || d < 0.0 {
+            return false;
+        }
+        if d == 0.0 {
+            for (j, &v) in row.iter().enumerate() {
+                if v != -sigma[j][i] {
+                    return false;
+                }
+            }
+        } else {
+            pos_idx.push(i);
+            std_devs.push(d.sqrt());
+        }
+    }
+    let m = pos_idx.len();
+    if m == 0 {
+        return true;
+    }
+    let mut a = vec![vec![0.0; m]; m];
+    for r in 0..m {
+        a[r][r] = 1.0;
+        let ir = pos_idx[r];
+        let sr = std_devs[r];
+        for c in (r + 1)..m {
+            let ic = pos_idx[c];
+            let sc = std_devs[c];
+            let v = 0.5 * ((sigma[ir][ic] / sr) / sc) + 0.5 * ((sigma[ic][ir] / sr) / sc);
+            if !v.is_finite() {
+                return false;
+            }
+            a[r][c] = v;
+            a[c][r] = v;
+        }
+    }
+    for k in 0..m {
+        let mut pivot_idx = k;
+        let mut pivot = a[k][k];
+        for (i, row) in a.iter().enumerate().skip(k) {
+            let d = row[i];
+            if !d.is_finite() || d < -TOL {
+                return false;
+            }
+            if d > pivot {
+                pivot = d;
+                pivot_idx = i;
+            }
+        }
+        if pivot <= TOL {
+            for (i, row) in a.iter().enumerate().skip(k) {
+                for &v in &row[(i + 1)..] {
+                    if !v.is_finite() || v.abs() > TOL {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+        if pivot_idx != k {
+            a.swap(k, pivot_idx);
+            for row in &mut a {
+                row.swap(k, pivot_idx);
+            }
+        }
+        for i in (k + 1)..m {
+            let factor = a[i][k] / pivot;
+            for j in i..m {
+                let v = a[i][j] - factor * a[k][j];
+                a[i][j] = v;
+                a[j][i] = v;
+            }
+        }
+    }
+    true
 }

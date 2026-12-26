@@ -239,4 +239,4 @@ a new model whose exact solution is unknown.
 For correlated output from a single long trajectory, see
 [Flyvbjerg and Petersen (1989)](https://doi.org/10.1063/1.457480) on
 blocking. For a ratio of two correlated measurements, return to the
-[jackknife example](https://vzordillo.github.io/okrates/statistics/).
+[jackknife example](https://vzordillo.github.io/okrates/statistics/estimators.html#ratios-the-jackknife).

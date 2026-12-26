@@ -49,8 +49,8 @@ fn run_manifest_round_trips_and_tracks_checkpoint_lineage() {
         Some(sha256_hex(parent_bytes).as_str())
     );
     assert_eq!(
-        manifest.manifest_sha256().unwrap(),
-        decoded.manifest_sha256().unwrap()
+        manifest.canonical_sha256().unwrap(),
+        decoded.canonical_sha256().unwrap()
     );
 
     // Legacy manifests omitting optional `git_dirty` and `build_target` remain valid.
@@ -91,10 +91,7 @@ fn barrier_set_enforces_detailed_balance_positivity_temperature_and_float_roundt
         reloaded.records[0].forward_barrier_ev.to_bits(),
         sub_ulp.to_bits()
     );
-    assert_eq!(
-        set.content_sha256().unwrap(),
-        reloaded.content_sha256().unwrap()
-    );
+    assert_eq!(set.canonical_sha256(), reloaded.canonical_sha256());
 
     assert!(set.validate_at_temperature(773.0).is_ok());
     assert!(matches!(
@@ -514,3 +511,354 @@ fn sha256_hex_matches_a_known_answer() {
         "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
     );
 }
+
+fn canonical_manifest_fixture() -> RunManifest {
+    let mut composition = BTreeMap::new();
+    composition.insert("Fe".to_string(), 391);
+    composition.insert("Cr".to_string(), 40);
+    composition.insert("Vacancy".to_string(), 1);
+    RunManifest {
+        schema_version: 1,
+        crate_version: "0.1.0".to_string(),
+        git_sha: "fcc0db2000000000000000000000000000000000".to_string(),
+        git_dirty: Some(false),
+        build_target: Some("x86_64-unknown-linux-gnu".to_string()),
+        reproducibility_tier: "bitwise_same_crate_same_fp".to_string(),
+        model_id: "okrates.fecr_martinez2012".to_string(),
+        params_sha256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+            .to_string(),
+        barrier_set_sha256: Some(
+            "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210".to_string(),
+        ),
+        parent_checkpoint_sha256: None,
+        catalog_backend: "sum_tree".to_string(),
+        rng: RngPolicy::chacha12_substreams(0x0123_4567_89ab_cdef),
+        conditions: Conditions {
+            cells: [6, 8, 10],
+            lattice_parameter: 0.1 + 0.2,
+            temperature_k: 773.0,
+            composition,
+        },
+        estimator: Some(EstimatorSpec {
+            fit_method: "windowed_ols".to_string(),
+            t_equil: -0.0,
+            t_end: 5e-6,
+            sample_count: 10,
+            replicas: 16,
+            anneal_sweeps: 20,
+        }),
+    }
+}
+
+const CANONICAL_MANIFEST_FIXTURE_SHA256: &str =
+    "41b02c92fb384ff58e025ce32ec8740569c0a0c39f1519e22eb309dc96d88512";
+
+#[test]
+fn run_manifest_to_json_pretty_and_canonical_sha256_validate_and_pin_digest() {
+    let manifest = canonical_manifest_fixture();
+    // Computed by an independent implementation of the layout documented on
+    // `RunManifest::canonical_bytes` (Python `struct` + `hashlib`), not by this crate.
+    let raw = manifest.canonical_bytes().unwrap();
+    assert_eq!(raw.len(), 616);
+    assert_eq!(sha256_hex(&raw), CANONICAL_MANIFEST_FIXTURE_SHA256);
+    assert_eq!(
+        manifest.canonical_sha256().unwrap(),
+        CANONICAL_MANIFEST_FIXTURE_SHA256
+    );
+
+    for json in [
+        serde_json::to_string(&manifest).unwrap(),
+        manifest.to_json_pretty().unwrap(),
+    ] {
+        let reloaded = RunManifest::from_json(&json).unwrap();
+        assert_eq!(
+            reloaded.canonical_sha256().unwrap(),
+            CANONICAL_MANIFEST_FIXTURE_SHA256
+        );
+    }
+
+    // Invalid and non-finite manifests must be rejected by to_json_pretty, canonical_bytes, and canonical_sha256.
+    for bad_t in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let mut bad = manifest.clone();
+        bad.conditions.temperature_k = bad_t;
+        assert!(matches!(
+            bad.to_json_pretty(),
+            Err(ManifestError::InvalidField {
+                field: "conditions.temperature_k",
+                ..
+            })
+        ));
+        assert!(matches!(
+            bad.canonical_bytes(),
+            Err(ManifestError::InvalidField {
+                field: "conditions.temperature_k",
+                ..
+            })
+        ));
+        assert!(matches!(
+            bad.canonical_sha256(),
+            Err(ManifestError::InvalidField {
+                field: "conditions.temperature_k",
+                ..
+            })
+        ));
+    }
+
+    let mut bad_cells = manifest.clone();
+    bad_cells.conditions.cells = [0, 8, 10];
+    assert!(matches!(
+        bad_cells.to_json_pretty(),
+        Err(ManifestError::InvalidField {
+            field: "conditions.cells",
+            ..
+        })
+    ));
+    assert!(matches!(
+        bad_cells.canonical_sha256(),
+        Err(ManifestError::InvalidField {
+            field: "conditions.cells",
+            ..
+        })
+    ));
+
+    let mut bad_ver = manifest;
+    bad_ver.schema_version = 99;
+    assert!(matches!(
+        bad_ver.to_json_pretty(),
+        Err(ManifestError::UnsupportedVersion(99))
+    ));
+    assert!(matches!(
+        bad_ver.canonical_sha256(),
+        Err(ManifestError::UnsupportedVersion(99))
+    ));
+}
+
+#[test]
+fn run_manifest_canonical_sha256_changes_with_every_field() {
+    let base = canonical_manifest_fixture();
+    let digest = base.canonical_sha256().unwrap();
+    type Edit = fn(&mut RunManifest);
+    let edits: [(&str, Edit); 25] = [
+        ("crate_version", |m| m.crate_version.push('x')),
+        ("git_sha", |m| m.git_sha.push('x')),
+        ("git_dirty Some(true)", |m| m.git_dirty = Some(true)),
+        ("git_dirty None", |m| m.git_dirty = None),
+        ("build_target", |m| m.build_target = None),
+        ("reproducibility_tier", |m| m.reproducibility_tier.push('x')),
+        ("model_id", |m| m.model_id.push('x')),
+        ("params_sha256", |m| {
+            m.params_sha256 = "f".repeat(64);
+        }),
+        ("barrier_set_sha256", |m| m.barrier_set_sha256 = None),
+        ("parent_checkpoint_sha256", |m| {
+            m.parent_checkpoint_sha256 = Some("a".repeat(64));
+        }),
+        ("catalog_backend", |m| m.catalog_backend = "direct".into()),
+        ("rng.algorithm", |m| m.rng.algorithm.push('x')),
+        ("rng.base_seed", |m| m.rng.base_seed += 1),
+        ("rng.stream_policy", |m| m.rng.stream_policy.push('x')),
+        ("conditions.cells", |m| m.conditions.cells[1] = 9),
+        ("conditions.lattice_parameter", |m| {
+            m.conditions.lattice_parameter = 2.86;
+        }),
+        ("conditions.temperature_k", |m| {
+            m.conditions.temperature_k = 774.0;
+        }),
+        ("conditions.composition", |m| {
+            m.conditions.composition.insert("Ni".into(), 1);
+        }),
+        ("estimator None", |m| m.estimator = None),
+        ("estimator.fit_method", |m| {
+            m.estimator.as_mut().unwrap().fit_method = "origin_slope".into();
+        }),
+        ("estimator.t_equil sign of zero", |m| {
+            m.estimator.as_mut().unwrap().t_equil = 0.0;
+        }),
+        ("estimator.t_end", |m| {
+            m.estimator.as_mut().unwrap().t_end = 6e-6;
+        }),
+        ("estimator.sample_count", |m| {
+            m.estimator.as_mut().unwrap().sample_count = 11;
+        }),
+        ("estimator.replicas", |m| {
+            m.estimator.as_mut().unwrap().replicas = 17;
+        }),
+        ("estimator.anneal_sweeps", |m| {
+            m.estimator.as_mut().unwrap().anneal_sweeps = 21;
+        }),
+    ];
+    for (label, edit) in edits {
+        let mut changed = base.clone();
+        edit(&mut changed);
+        assert_ne!(changed.canonical_sha256().unwrap(), digest, "{label}");
+    }
+}
+
+#[test]
+#[allow(deprecated)]
+fn legacy_manifest_sha256_still_hashes_compact_json() {
+    let manifest = canonical_manifest_fixture();
+    let json = serde_json::to_vec(&manifest).unwrap();
+    assert_eq!(manifest.manifest_sha256().unwrap(), sha256_hex(&json));
+    assert_ne!(
+        manifest.manifest_sha256().unwrap(),
+        manifest.canonical_sha256().unwrap()
+    );
+}
+
+#[test]
+fn pymatgen_vasp_round_trips_barrierless_record_within_tolerance() {
+    let set = BarrierSet::new(
+        "barrierless-tol",
+        1e-4,
+        vec![
+            BarrierRecord {
+                id: "r1".to_string(),
+                migrating_species: "Fe".to_string(),
+                env_key: "cr=0".to_string(),
+                forward_barrier_ev: 0.0,
+                reverse_barrier_ev: 0.0,
+                delta_energy_ev: 1e-5,
+                attempt_frequency_hz: 1e13,
+                reverse_attempt_frequency_hz: None,
+                barrier_std_ev: None,
+                temp_range_k: None,
+                provenance: None,
+            },
+            BarrierRecord {
+                id: "r2".to_string(),
+                migrating_species: "Cr".to_string(),
+                env_key: "cr=1".to_string(),
+                forward_barrier_ev: 1e-6,
+                reverse_barrier_ev: 0.0,
+                delta_energy_ev: 5e-5,
+                attempt_frequency_hz: 1e13,
+                reverse_attempt_frequency_hz: None,
+                barrier_std_ev: None,
+                temp_range_k: None,
+                provenance: None,
+            },
+        ],
+    )
+    .unwrap();
+    let exported = export_pymatgen_vasp_json(&set).unwrap();
+    let reimported = import_pymatgen_vasp_json(&exported).unwrap();
+    assert_eq!(reimported.records.len(), 2);
+    for (orig, got) in set.records.iter().zip(&reimported.records) {
+        assert_eq!(got.forward_barrier_ev, orig.forward_barrier_ev);
+        assert_eq!(got.reverse_barrier_ev, orig.reverse_barrier_ev);
+        assert!(
+            (got.delta_energy_ev - orig.delta_energy_ev).abs() <= set.tolerance_ev,
+            "id={}: delta {} vs {}",
+            orig.id,
+            got.delta_energy_ev,
+            orig.delta_energy_ev
+        );
+    }
+}
+
+fn canonical_fixture() -> BarrierSet {
+    BarrierSet::new(
+        "canonical-fixture",
+        1e-9,
+        vec![
+            BarrierRecord {
+                id: "fe_full".into(),
+                migrating_species: "Fe".into(),
+                env_key: "cs=1,ca=2,cv=0".into(),
+                forward_barrier_ev: 0.68,
+                reverse_barrier_ev: 0.63,
+                delta_energy_ev: 0.05,
+                attempt_frequency_hz: 1e13,
+                reverse_attempt_frequency_hz: Some(9.5e12),
+                barrier_std_ev: Some(0.015),
+                temp_range_k: Some([500.0, 1100.0]),
+                provenance: Some(okrates_schema::BarrierProvenance {
+                    source_code: "VASP".into(),
+                    functional: Some("PBE".into()),
+                    workflow_id: None,
+                }),
+            },
+            BarrierRecord {
+                id: "cr_wild".into(),
+                migrating_species: "Cr".into(),
+                env_key: "*".into(),
+                forward_barrier_ev: 0.1 + 0.2,
+                reverse_barrier_ev: 0.1 + 0.2,
+                delta_energy_ev: -0.0,
+                attempt_frequency_hz: 5e-324,
+                reverse_attempt_frequency_hz: None,
+                barrier_std_ev: None,
+                temp_range_k: None,
+                provenance: None,
+            },
+        ],
+    )
+    .unwrap()
+}
+
+#[test]
+fn canonical_sha256_is_pinned_and_independent_of_json_layout() {
+    let set = canonical_fixture();
+    // Computed by an independent implementation of the layout documented on
+    // `BarrierSet::canonical_bytes` (Python `struct` + `hashlib`), not by this crate.
+    assert_eq!(set.canonical_sha256(), CANONICAL_FIXTURE_SHA256);
+    assert_eq!(sha256_hex(&set.canonical_bytes()), CANONICAL_FIXTURE_SHA256);
+    for json in [
+        serde_json::to_string(&set).unwrap(),
+        serde_json::to_string_pretty(&set).unwrap(),
+    ] {
+        let reloaded = BarrierSet::from_json_str(&json).unwrap();
+        assert_eq!(reloaded.canonical_sha256(), CANONICAL_FIXTURE_SHA256);
+    }
+}
+
+#[test]
+fn canonical_sha256_changes_with_every_field() {
+    let base = canonical_fixture();
+    let digest = base.canonical_sha256();
+    type Edit = fn(&mut BarrierSet);
+    let edits: [(&str, Edit); 16] = [
+        ("name", |s| s.name.push('x')),
+        ("tolerance", |s| s.tolerance_ev = 2e-9),
+        ("record order", |s| s.records.swap(0, 1)),
+        ("id", |s| s.records[0].id.push('x')),
+        ("species", |s| s.records[1].migrating_species = "Fe".into()),
+        ("env_key", |s| s.records[0].env_key.push('x')),
+        ("forward", |s| s.records[0].forward_barrier_ev = 0.69),
+        ("reverse", |s| s.records[0].reverse_barrier_ev = 0.64),
+        ("delta sign of zero", |s| s.records[1].delta_energy_ev = 0.0),
+        ("attempt", |s| s.records[0].attempt_frequency_hz = 2e13),
+        ("reverse attempt", |s| {
+            s.records[1].reverse_attempt_frequency_hz = Some(0.0)
+        }),
+        ("std", |s| s.records[0].barrier_std_ev = None),
+        ("temp range", |s| {
+            s.records[0].temp_range_k = Some([500.0, 1000.0])
+        }),
+        ("provenance", |s| s.records[0].provenance = None),
+        ("functional", |s| {
+            s.records[0].provenance.as_mut().unwrap().functional = None
+        }),
+        ("workflow", |s| {
+            s.records[0].provenance.as_mut().unwrap().workflow_id = Some(String::new())
+        }),
+    ];
+    for (label, edit) in edits {
+        let mut changed = base.clone();
+        edit(&mut changed);
+        assert_ne!(changed.canonical_sha256(), digest, "{label}");
+    }
+}
+
+#[test]
+#[allow(deprecated)]
+fn legacy_content_sha256_still_hashes_compact_json() {
+    let set = canonical_fixture();
+    let json = serde_json::to_vec(&set).unwrap();
+    assert_eq!(set.content_sha256().unwrap(), sha256_hex(&json));
+    assert_ne!(set.content_sha256().unwrap(), set.canonical_sha256());
+}
+
+const CANONICAL_FIXTURE_SHA256: &str =
+    "e11d57d448ae0399727fa5e4f032572cce93c4378ffb8d00e8d3071b154cc27e";

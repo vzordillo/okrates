@@ -31,7 +31,8 @@ activation; the [Fe–Cr models](../applications/fecr.md) do this.
 **In okrates.** `okrates_models::vacancy::jump_rate(nu, e_m, t)` evaluates
 {eq}`eq-arrhenius` with $\nu$ in s⁻¹, $E_m$ in eV and $T$ in K, using
 $k_B = 1.380649\times10^{-23}/1.602176634\times10^{-19}$ eV K⁻¹ (exact SI
-values). It rejects non-finite or non-positive inputs and switches to
+values). It requires finite $\nu > 0$, $T > 0$ and $E_m \ge 0$ (returning
+$\nu$ directly at $E_m = 0$) and switches to
 $\exp(\ln\nu - E_m/k_BT)$ when the Boltzmann factor alone would underflow.
 Every rate passed to the engine is validated by `Rate::new`: NaN, infinite
 and negative values are errors, and zero means the event is disabled.

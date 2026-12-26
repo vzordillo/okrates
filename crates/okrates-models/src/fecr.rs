@@ -403,6 +403,8 @@ pub struct FeCrModel<E: Energetics> {
 }
 
 impl<E: Energetics> FeCrModel<E> {
+    /// Requires a finite positive `attempt_frequency` and a finite `temperature_k` with
+    /// `k_B T > 0` (temperatures whose `k_B T` underflows to zero are rejected).
     pub fn new(
         lattice: BccLattice,
         energetics: E,
@@ -412,7 +414,10 @@ impl<E: Energetics> FeCrModel<E> {
         if !attempt_frequency.is_finite() || attempt_frequency <= 0.0 {
             return Err(FeCrError::AttemptFrequency(attempt_frequency));
         }
-        if !temperature_k.is_finite() || temperature_k <= 0.0 {
+        if !temperature_k.is_finite()
+            || temperature_k <= 0.0
+            || BOLTZMANN_EV_PER_K * temperature_k <= 0.0
+        {
             return Err(FeCrError::Temperature(temperature_k));
         }
         energetics.validate(&lattice, temperature_k)?;
@@ -471,6 +476,16 @@ impl<E: Energetics> FeCrModel<E> {
         })
     }
 
+    /// Random Cr placement drawn from `KmcRng::from_seed(seed)`.
+    ///
+    /// That is the stream `Simulation::new(model, state, seed)` uses for dynamics, so reusing one
+    /// seed for both makes the first draw place the vacancy and also select the first jump.
+    /// Kept unchanged so recorded seeds stay reproducible; new code should use
+    /// [`Self::random_state_with_rng`] with a [`StreamRole::InitialState`](okrates_core::StreamRole) stream.
+    #[deprecated(
+        note = "draws from stream 0 of `seed`, the stream `Simulation::new(.., seed)` uses; pass \
+            `KmcRng::for_replica(seed, 0, StreamRole::InitialState)` to `random_state_with_rng` instead"
+    )]
     pub fn random_state(&self, cr_count: usize, seed: u64) -> Result<FeCrState, FeCrError> {
         let mut rng = KmcRng::from_seed(seed);
         self.random_state_with_rng(cr_count, &mut rng)
@@ -508,6 +523,8 @@ impl<E: Energetics> FeCrModel<E> {
     }
 
     /// Jump rate in s⁻¹ along `direction` (`0.0` when attempt frequency is `0.0`, `NaN` on invalid prefactor or non-finite barrier).
+    ///
+    /// Evaluated in log space when the Boltzmann factor alone underflows below `f64::MIN_POSITIVE`.
     pub fn rate(&self, state: &FeCrState, direction: usize) -> f64 {
         if direction >= 8 {
             return f64::NAN;
@@ -523,7 +540,13 @@ impl<E: Energetics> FeCrModel<E> {
         if nu == 0.0 {
             return 0.0;
         }
-        nu * (-b / self.kt()).exp()
+        let exponent = -b / self.kt();
+        let boltzmann = exponent.exp();
+        if boltzmann >= f64::MIN_POSITIVE {
+            nu * boltzmann
+        } else {
+            (nu.ln() + exponent).exp()
+        }
     }
 
     pub fn check_invariants(&self, state: &FeCrState) -> Result<(), FeCrError> {
@@ -786,21 +809,41 @@ pub enum FeCrError {
     NegativeKra(Species),
     AttemptFrequency(f64),
     Temperature(f64),
-    NegativeBarrier { atom: Species, kra: f64, bound: f64 },
-    SiteCount { expected: usize, found: usize },
+    NegativeBarrier {
+        atom: Species,
+        kra: f64,
+        bound: f64,
+    },
+    SiteCount {
+        expected: usize,
+        found: usize,
+    },
     VacancyCount(usize),
     VacancyMismatch,
     TooManyAtoms,
     DisplacementSum,
     DisplacementOverflow,
     InvalidDirection(usize),
-    UnwrappedMismatch { site: usize },
-    LatticeTooSmall { min_cells: usize },
-    TemperatureMismatch { model: f64, energetics: f64 },
+    UnwrappedMismatch {
+        site: usize,
+    },
+    LatticeTooSmall {
+        min_cells: usize,
+    },
+    TemperatureMismatch {
+        model: f64,
+        energetics: f64,
+    },
     BarrierTable(String),
     UnsupportedEquilibration(&'static str),
     SweepAllocation(u64),
     SampleAllocation(usize),
+    /// Replica count that cannot be addressed or allocated by an ensemble run.
+    ReplicaAllocation(u64),
+    /// Finite-difference parameter index outside `0..MIGRATION_PARAMETER_COUNT`.
+    ParameterIndex(usize),
+    /// Finite-difference step that is not finite and positive.
+    FiniteDifferenceStep(f64),
 }
 
 impl fmt::Display for FeCrError {
@@ -852,6 +895,18 @@ impl fmt::Display for FeCrError {
             Self::SampleAllocation(count) => {
                 write!(f, "cannot allocate sample buffer for {count} samples")
             }
+            Self::ReplicaAllocation(runs) => {
+                write!(f, "cannot allocate ensemble results for {runs} replicas")
+            }
+            Self::ParameterIndex(index) => write!(
+                f,
+                "migration parameter index {index} is out of 0..{}",
+                crate::fecr_martinez::MIGRATION_PARAMETER_COUNT
+            ),
+            Self::FiniteDifferenceStep(delta) => write!(
+                f,
+                "finite-difference step must be finite and positive, got {delta}"
+            ),
         }
     }
 }
@@ -859,6 +914,7 @@ impl fmt::Display for FeCrError {
 impl Error for FeCrError {}
 
 #[cfg(test)]
+#[allow(deprecated)] // Pinned seeds use the seed-only helpers.
 mod tests {
     use super::{Energetics, FeCrError, FeCrJump, FeCrModel, PairEnergetics, Species};
     use crate::bcc::BccLattice;

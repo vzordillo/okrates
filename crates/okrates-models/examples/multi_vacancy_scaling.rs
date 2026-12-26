@@ -8,7 +8,7 @@
 use std::error::Error;
 use std::time::Instant;
 
-use okrates_core::{IncrementalSimulation, Simulation};
+use okrates_core::{IncrementalSimulation, KmcRng, Simulation, StreamRole};
 use okrates_models::bcc::BccLattice;
 use okrates_models::multi_vacancy::MultiVacancyDiffusion;
 
@@ -40,7 +40,13 @@ fn stats(mut samples: Vec<f64>) -> (f64, f64, f64) {
     )
 }
 
+const USAGE: &str = "usage: multi_vacancy_scaling (env: MAX_N, STEP_BUDGET)";
+
 fn main() -> Result<(), Box<dyn Error>> {
+    if std::env::args_os().len() > 1 {
+        eprintln!("{USAGE}");
+        std::process::exit(2);
+    }
     // Optional limits for quick runs; the defaults give the full benchmark.
     let max_n = env_u64("MAX_N", u64::MAX);
     let budget = env_u64("STEP_BUDGET", 20_000_000);
@@ -51,7 +57,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     for n in COUNTS.into_iter().filter(|&n| n as u64 <= max_n) {
         let m = 8 * n;
         let steps = (budget / m as u64).max(2000);
-        let sites = model.random_sites(n, 1)?;
+        let mut placement = KmcRng::for_replica(1, 0, StreamRole::InitialState);
+        let sites = model.random_sites_with_rng(n, &mut placement)?;
         let mut direct = Vec::new();
         let mut incremental = Vec::new();
         for rep in 0..REPS {
